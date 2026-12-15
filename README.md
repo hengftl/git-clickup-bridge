@@ -1,126 +1,234 @@
-<p align="center">
-  <img src="frontend/public/logo-transparent.png" width="120" alt="Git-ClickUp Bridge Logo" />
-</p>
-
 # Git-ClickUp Bridge (GCB)
+
+<p align="center">
+  <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT">
+  <img src="https://img.shields.io/badge/TypeScript-5.7-blue.svg" alt="TypeScript">
+  <img src="https://img.shields.io/badge/NestJS-10.4-red.svg" alt="NestJS">
+  <img src="https://img.shields.io/badge/ClickUp-API%20v2-7b68ee.svg" alt="ClickUp">
+  <img src="https://img.shields.io/badge/Docker-Ready-2496ED.svg" alt="Docker">
+  <img src="https://img.shields.io/badge/Open%20Source-Free%20to%20Use-brightgreen.svg" alt="Open Source">
+</p>
 
 > **"Code more. Manage less."**
 
-Git-ClickUp Bridge (GCB) is an AI-powered developer automation platform that intelligently analyzes software development activities (commits, pull requests, file diffs) and converts them into structured, contextual ClickUp tasks.
+**Git-ClickUp Bridge (GCB)** is a free, open-source, AI-powered automation platform that automatically turns your GitHub activities (commits, pull requests, and file diffs) into structured, context-rich ClickUp tasks.
 
-Eliminate manual task tracking for developers while providing engineering managers with real-time, crystal-clear visibility into ongoing features, fixes, and architectural changes.
-
----
-
-## 🌟 Key Features
-
-1. **AI Commit & Diff Analysis Engine**
-   - Ingests commit messages, branch names, file paths, and additions/deletions.
-   - Synthesizes technical summaries, development objectives, affected modules, categories, and priority ratings.
-   - Automatically redacts passwords, AWS keys, ClickUp tokens, and private keys before AI processing.
-
-2. **Intelligent Decision Engine**
-   - Eliminates task spam: commits are categorized into `CREATE_TASK`, `UPDATE_TASK`, `ADD_ACTIVITY`, or `IGNORE`.
-   - Prevents duplicates by cross-referencing active tasks in the configured ClickUp list.
-   - Operating modes:
-     - **AUTOMATIC Mode**: Automatically creates/updates tasks when AI confidence exceeds the repository threshold (default 80%).
-     - **REVIEW Mode**: Routes proposed tasks to the **Task Review Center** for developer approval.
-
-3. **Official ClickUp API Integration**
-   - Connect securely via ClickUp Personal API tokens (encrypted at rest using AES-256-GCM).
-   - Target specific ClickUp Workspaces, Spaces, Folders, and Lists.
-   - Auto-attaches commit hashes, branch links, author tags, and priority labels.
-
-4. **Task Review Center**
-   - Preview generated task titles and markdown descriptions.
-   - Edit task parameters on the fly.
-   - Approve, reject, or re-link tasks with one click.
-
-5. **Security & Production Hardening**
-   - Webhook signature verification (`X-Hub-Signature-256` HMAC-SHA256).
-   - Idempotency via unique delivery IDs preventing duplicate runs.
-   - AES-256-GCM credential encryption at rest.
-   - Zero-leak credential redactor.
+Developers focus on coding without spending time manually logging tasks, while engineering managers get clean, real-time visibility into development progress.
 
 ---
 
-## 🛠️ Architecture & Tech Stack
-
-- **Backend**: NestJS (TypeScript), Prisma ORM, PostgreSQL, Redis, Swagger/OpenAPI.
-- **Frontend**: Single Page Application, Tailwind CSS, JetBrains Mono & Plus Jakarta Sans typography.
-- **Deployment**: Docker, Docker Compose (PostgreSQL, Redis, Backend, Frontend).
+## 📖 Table of Contents
+1. [Why Git-ClickUp Bridge?](#-why-git-clickup-bridge)
+2. [Prerequisites](#-prerequisites)
+3. [Quick Setup (Option 1: Docker Compose - Recommended)](#-quick-setup-option-1-docker-compose---recommended)
+4. [Manual Local Setup (Option 2: Without Docker)](#-manual-local-setup-option-2-without-docker)
+5. [Getting Your API Credentials](#-getting-your-api-credentials)
+   - [ClickUp Personal API Token](#1-clickup-personal-api-token)
+   - [OpenAI API Key (Optional)](#2-openai-api-key-optional)
+6. [Configuring GitHub Webhooks](#-configuring-github-webhooks)
+7. [Operating Modes: Automatic vs. Review](#-operating-modes-automatic-vs-review)
+8. [Production Deployment Guide](#-production-deployment-guide)
+9. [Architecture Overview](#-architecture-overview)
+10. [Contributing & License](#-contributing--license)
 
 ---
 
-## 🚀 Quick Start Guide (Docker)
+## 🌟 Why Git-ClickUp Bridge?
 
-### 1. Prerequisites
-- Docker & Docker Compose installed.
-- (Optional) OpenAI API key for extended LLM reasoning.
+- 🧠 **AI-Powered Understanding**: Doesn't just copy commit messages. It analyzes the commit message, branch name, file changes, and code diff to understand *what* was built and *why*.
+- 🎯 **Intelligent Decision Engine**: Prevents task spam. It classifies changes into:
+  - `CREATE_TASK`: New feature or independent fix.
+  - `UPDATE_TASK`: Incremental work matching an existing task.
+  - `ADD_ACTIVITY`: Minor typo, comment, or small fix posted as a task comment.
+  - `IGNORE`: Generated files, dependency lockfiles, or noise.
+- 🛡️ **Zero-Leak Secret Redactor**: Strips passwords, API tokens, AWS keys, and private keys from diffs before sending to AI providers.
+- ⚖️ **Task Review Center**: Keep total control. Run in **Review Mode** to approve or edit tasks before they touch ClickUp, or switch to **Automatic Mode** for hands-free automation.
+- 🆓 **100% Free & Open Source**: Self-host it on your own server, Docker, or free-tier cloud.
 
-### 2. Configure Environment
-Copy `.env.example` to `.env`:
+---
+
+## 📋 Prerequisites
+
+Before running GCB, ensure you have:
+- **Node.js** (v20.x or higher) & **npm**
+- **Docker & Docker Compose** (Recommended for 1-click startup)
+- A **ClickUp Account** (Free or Paid)
+- A **GitHub Account** with repository admin access
+
+---
+
+## 🚀 Quick Setup (Option 1: Docker Compose - Recommended)
+
+The fastest way to get started:
+
+### 1. Clone the repository
+```bash
+git clone https://github.com/your-username/git-clickup-bridge.git
+cd git-clickup-bridge
+```
+
+### 2. Configure environment variables
+Copy the example environment file:
 ```bash
 cp .env.example .env
 ```
-Ensure your ClickUp token and database credentials are set:
+Open `.env` and fill in your ClickUp API Token:
 ```env
-CLICKUP_API_TOKEN="pk_282676290_GCSN2I4G8KKJ8SBA0GF6X11IM4N2B731"
-OPENAI_API_KEY="" # Optional; falls back to deterministic rule engine if empty
+CLICKUP_API_TOKEN="pk_your_clickup_token_here"
+OPENAI_API_KEY="" # Optional: Leave empty to use built-in deterministic heuristic engine
 ```
 
-### 3. Launch with Docker Compose
+### 3. Launch all services
 ```bash
 docker compose up -d --build
 ```
-Services will be accessible at:
+
+That's it! Your services are now running:
 - **Developer Dashboard**: [http://localhost:4200](http://localhost:4200)
-- **Backend REST API**: [http://localhost:3000/api](http://localhost:3000/api)
-- **Swagger Documentation**: [http://localhost:3000/api/docs](http://localhost:3000/api/docs)
+- **Backend API**: [http://localhost:3000/api](http://localhost:3000/api)
+- **Swagger API Documentation**: [http://localhost:3000/api/docs](http://localhost:3000/api/docs)
 
 ---
 
-## 💻 Local Development Setup
+## 💻 Manual Local Setup (Option 2: Without Docker)
 
-### Backend
+If you prefer to run services locally without Docker:
+
+### 1. Start a local PostgreSQL and Redis instance
+Ensure PostgreSQL is running on port `5432` and Redis on port `6379`.
+
+### 2. Setup the Backend
 ```bash
 cd backend
 npm install
-npx prisma generate
+cp ../.env.example .env
+# Edit .env with your local DATABASE_URL and CLICKUP_API_TOKEN
+
+# Push the Prisma schema to create database tables
 npx prisma db push
-npm run build
+
+# Start the NestJS backend
 npm run start:dev
 ```
 
-### Frontend
+### 3. Setup the Frontend
+In a new terminal:
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
+Open [http://localhost:4200](http://localhost:4200) in your browser.
 
 ---
 
-## 🔗 GitHub Webhook Configuration
+## 🔑 Getting Your API Credentials
 
-1. In your GitHub repository, navigate to **Settings &rarr; Webhooks &rarr; Add webhook**.
-2. **Payload URL**: `https://<YOUR-GCB-DOMAIN>/api/webhooks/github`
-3. **Content type**: `application/json`
-4. **Secret**: Enter the secret configured for your repository in GCB.
-5. **Events**: Select **Just the push event** and **Pull requests**.
-6. Save and push code! GCB will ingest and process the events in real time.
+### 1. ClickUp Personal API Token
+1. Log in to [ClickUp](https://app.clickup.com).
+2. Click your avatar in the lower-left or upper-right corner and select **Settings**.
+3. Under the **Apps** or **Integrations** section, find **API Token**.
+4. Click **Generate** (or copy your existing token).
+5. The token starts with `pk_...`. Paste it into your `.env` or enter it directly in the GCB Dashboard under **ClickUp Setup**.
+
+### 2. OpenAI API Key (Optional)
+GCB includes a **built-in deterministic heuristic engine** that works completely offline for free without any AI API key.
+- If you want deeper semantic reasoning with GPT-4o-mini, add your OpenAI key in `.env`:
+  ```env
+  OPENAI_API_KEY="sk-..."
+  OPENAI_MODEL="gpt-4o-mini"
+  ```
+- Compatible with any OpenAI-compatible provider (Azure OpenAI, Ollama, Groq, vLLM, DeepSeek).
 
 ---
 
-## 🧪 Testing
+## 🔗 Configuring GitHub Webhooks
 
-Run automated unit and integration tests:
+To connect your GitHub repository to GCB:
+
+### Local Testing with Webhooks
+If running locally, use a tunnel like [ngrok](https://ngrok.com) or [Cloudflare Tunnels](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/):
 ```bash
-cd backend
-npm test
+ngrok http 3000
 ```
-All tests check:
-- AES-256-GCM encryption & decryption
-- Zero-leak sensitive data redaction
-- GitHub HMAC signature verification
-- Decision Engine auto-approval, review routing, and branch filter rules
+Copy your forwarding HTTPS URL (e.g., `https://abc123.ngrok-free.app`).
+
+### Set up the Webhook on GitHub
+1. Go to your GitHub repository &rarr; **Settings** &rarr; **Webhooks** &rarr; **Add webhook**.
+2. **Payload URL**: `https://<YOUR-DOMAIN>/api/webhooks/github` (or `http://localhost:3000/api/webhooks/github` if deployed).
+3. **Content type**: `application/json`.
+4. **Secret**: Enter a secret passphrase (must match the secret configured in GCB for this repo, or leave blank during initial local dev).
+5. **Which events would you like to trigger this webhook?**:
+   - Check **Pushes**
+   - Check **Pull requests**
+6. Click **Add webhook**.
+
+---
+
+## ⚙️ Operating Modes: Automatic vs. Review
+
+You can customize how GCB behaves per repository:
+
+| Mode | Behavior | Best Used For |
+|---|---|---|
+| **AUTOMATIC** | Analyzes commits and instantly creates or updates ClickUp tasks when confidence &ge; 80%. | Trusted main/master branches, solo developers, fast teams. |
+| **REVIEW** | AI generates the task proposal, objective, and description, but holds it in the **Task Review Center** for 1-click human approval. | Client projects, large teams, QA staging branches. |
+
+You can switch modes anytime from the **📦 Repositories** dashboard.
+
+---
+
+## ☁️ Production Deployment Guide
+
+### Deploying on a VPS / Cloud (Render, Railway, Fly.io, DigitalOcean)
+
+1. **Deploy with Docker Compose**:
+   ```bash
+   git clone <your-fork>
+   cd git-clickup-bridge
+   cp .env.example .env
+   # Add your production domain and credentials
+   docker compose up -d --build
+   ```
+2. **Deploy Frontend to Vercel (Optional)**:
+   - Connect the `frontend/` folder to Vercel.
+   - Set the rewrite proxy in `frontend/vite.config.ts` or `vercel.json` pointing to your backend URL.
+
+---
+
+## 🧩 Architecture Overview
+
+```
+GitHub Push / PR
+       │
+       ▼ (HMAC SHA-256 Verified)
+[POST /api/webhooks/github]
+       │
+       ▼
+[Secret Redaction Filter] ──> Strips passwords, JWTs, AWS & API keys
+       │
+       ▼
+[AI Analysis Engine] ────────> Extracts objectives, modules, category, priority
+       │
+       ▼
+[Intelligent Decision Engine]
+  ├── Automatic Mode & High Confidence ──> [ClickUp API v2] ──> Creates/Updates Task
+  └── Review Mode or Low Confidence ────> [Task Review Center] ──> Awaiting User Approval
+```
+
+---
+
+## 🤝 Contributing
+
+Contributions, issues, and feature requests are welcome!
+1. Fork the Project
+2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
+3. Commit your Changes (`git commit -m 'feat: Add AmazingFeature'`)
+4. Push to the Branch (`git push origin feature/AmazingFeature`)
+5. Open a Pull Request
+
+---
+
+## 📄 License
+
+Distributed under the **MIT License**. See `LICENSE` for more information. Free for personal and commercial use.

@@ -12,21 +12,44 @@ var AIService_1;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AIService = void 0;
 const common_1 = require("@nestjs/common");
+const gemini_provider_1 = require("./providers/gemini.provider");
 const openai_provider_1 = require("./providers/openai.provider");
 let AIService = AIService_1 = class AIService {
+    geminiProvider;
     openAIProvider;
     logger = new common_1.Logger(AIService_1.name);
-    constructor(openAIProvider) {
+    constructor(geminiProvider, openAIProvider) {
+        this.geminiProvider = geminiProvider;
         this.openAIProvider = openAIProvider;
     }
     async analyze(input) {
         this.logger.log(`Starting AI analysis for commit ${input.commitSha.slice(0, 7)} [branch: ${input.branchName}]`);
+        if (process.env.GEMINI_API_KEY) {
+            try {
+                this.logger.log('Routing analysis to Google Gemini API...');
+                return await this.geminiProvider.analyzeCommit(input);
+            }
+            catch (err) {
+                this.logger.error(`Gemini analysis failed: ${err.message}. Checking OpenAI or fallback.`);
+            }
+        }
+        if (process.env.OPENAI_API_KEY) {
+            try {
+                this.logger.log('Routing analysis to OpenAI provider...');
+                return await this.openAIProvider.analyzeCommit(input);
+            }
+            catch (err) {
+                this.logger.error(`OpenAI analysis failed: ${err.message}. Falling back.`);
+            }
+        }
+        this.logger.log('Using built-in deterministic heuristic engine.');
         return this.openAIProvider.analyzeCommit(input);
     }
 };
 exports.AIService = AIService;
 exports.AIService = AIService = AIService_1 = __decorate([
     (0, common_1.Injectable)(),
-    __metadata("design:paramtypes", [openai_provider_1.OpenAIProvider])
+    __metadata("design:paramtypes", [gemini_provider_1.GeminiProvider,
+        openai_provider_1.OpenAIProvider])
 ], AIService);
 //# sourceMappingURL=ai.service.js.map

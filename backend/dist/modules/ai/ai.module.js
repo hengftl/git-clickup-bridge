@@ -10,12 +10,13 @@ exports.AIModule = void 0;
 const common_1 = require("@nestjs/common");
 const ai_service_1 = require("./ai.service");
 const openai_provider_1 = require("./providers/openai.provider");
+const gemini_provider_1 = require("./providers/gemini.provider");
 let AIModule = class AIModule {
 };
 exports.AIModule = AIModule;
 exports.AIModule = AIModule = __decorate([
     (0, common_1.Module)({
-        providers: [openai_provider_1.OpenAIProvider, ai_service_1.AIService],
+        providers: [gemini_provider_1.GeminiProvider, openai_provider_1.OpenAIProvider, ai_service_1.AIService],
         exports: [ai_service_1.AIService],
     })
 ], AIModule);
