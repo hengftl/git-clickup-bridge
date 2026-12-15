@@ -1,0 +1,17 @@
+{
+  "name": "gcb-frontend",
+  "version": "1.0.0",
+  "description": "Git-ClickUp Bridge Developer Dashboard",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "lucide": "^0.469.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}

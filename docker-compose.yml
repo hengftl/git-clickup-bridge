@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: gcb-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gcb_user
+      POSTGRES_PASSWORD: gcb_secret_password
+      POSTGRES_DB: gcb_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gcb_user -d gcb_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: gcb-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../Dockerfile.backend
+    container_name: gcb-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: "postgresql://gcb_user:gcb_secret_password@postgres:5432/gcb_db?schema=public"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CLICKUP_API_TOKEN: ${CLICKUP_API_TOKEN:-pk_282676290_GCSN2I4G8KKJ8SBA0GF6X11IM4N2B731}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-gcb_secure_production_master_encryption_key_32chars!}
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: gcb-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "4200:80"
+
+volumes:
+  postgres_data:
+  redis_data:

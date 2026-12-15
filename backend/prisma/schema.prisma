@@ -1,0 +1,215 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  DEVELOPER
+  VIEWER
+}
+
+enum ActionDecision {
+  CREATE_TASK
+  UPDATE_TASK
+  ADD_ACTIVITY
+  IGNORE
+}
+
+enum SuggestionStatus {
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  SYNCED
+  FAILED
+}
+
+enum OperatingMode {
+  AUTOMATIC
+  REVIEW
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  name      String?
+  password  String
+  role      Role     @default(ADMIN)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  auditLogs AuditLog[]
+}
+
+model Integration {
+  id           String   @id @default(uuid())
+  provider     String   @unique // e.g., 'clickup', 'github'
+  encryptedKey String   // Encrypted API token or OAuth access token
+  meta         Json?    // Optional provider settings (default workspace, team id)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Repository {
+  id             String            @id @default(uuid())
+  githubRepoId   String?           @unique
+  fullName       String            @unique // e.g. "owner/repo"
+  name           String
+  owner          String
+  webhookSecret  String?           // Encrypted webhook secret for HMAC verification
+  isActive       Boolean           @default(true)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  config         RepositoryConfig?
+  webhookEvents  WebhookEvent[]
+  commits        Commit[]
+  taskSuggestions TaskSuggestion[]
+  clickupTasks   ClickUpTask[]
+  syncLogs       SyncLog[]
+}
+
+model RepositoryConfig {
+  id                String        @id @default(uuid())
+  repositoryId      String        @unique
+  repository        Repository    @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  operatingMode     OperatingMode @default(AUTOMATIC)
+  targetWorkspaceId String?
+  targetSpaceId     String?
+  targetFolderId    String?
+  targetListId      String?
+  branchFilters     String[]      @default(["main", "master", "develop"])
+  autoApproveMinScore Float       @default(0.80)
+  enableDiffAnalysis Boolean      @default(true)
+  customInstructions String?      @db.Text
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+}
+
+model WebhookEvent {
+  id           String        @id @default(uuid())
+  deliveryId   String        @unique
+  event        String        // e.g. "push", "pull_request"
+  repositoryId String?
+  repository   Repository?   @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+  payload      Json
+  processed    Boolean       @default(false)
+  error        String?
+  createdAt    DateTime      @default(now())
+}
+
+model Commit {
+  id           String        @id @default(uuid())
+  sha          String        @unique
+  message      String        @db.Text
+  authorName   String?
+  authorEmail  String?
+  branch       String
+  url          String?
+  repositoryId String
+  repository   Repository    @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  changedFiles String[]      @default([])
+  additions    Int           @default(0)
+  deletions    Int           @default(0)
+  rawDiff      String?       @db.Text
+  createdAt    DateTime      @default(now())
+  analyses     AIAnalysisResult[]
+  suggestions  TaskSuggestion[]
+}
+
+model AIAnalysisResult {
+  id                  String         @id @default(uuid())
+  commitId            String
+  commit              Commit         @relation(fields: [commitId], references: [id], onDelete: Cascade)
+  taskTitle           String
+  taskDescription     String         @db.Text
+  developmentObjective String        @db.Text
+  implementationSummary String       @db.Text
+  technicalDetails    String         @db.Text
+  affectedModules     String[]       @default([])
+  category            String         // "Feature", "Bug Fix", "Refactoring", "Maintenance", "Documentation"
+  suggestedPriority   String         // "URGENT", "HIGH", "NORMAL", "LOW"
+  confidenceScore     Float          @default(0.0)
+  rawReasoning        String?        @db.Text
+  createdAt           DateTime       @default(now())
+  suggestions         TaskSuggestion[]
+}
+
+model TaskSuggestion {
+  id                 String           @id @default(uuid())
+  repositoryId       String
+  repository         Repository       @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  commitId           String?
+  commit             Commit?          @relation(fields: [commitId], references: [id], onDelete: SetNull)
+  analysisId         String?
+  analysis           AIAnalysisResult? @relation(fields: [analysisId], references: [id], onDelete: SetNull)
+  action             ActionDecision   // CREATE_TASK, UPDATE_TASK, ADD_ACTIVITY, IGNORE
+  status             SuggestionStatus @default(PENDING_REVIEW)
+  proposedTitle      String
+  proposedDescription String          @db.Text
+  targetClickUpTaskId String?         // Existing task ID if UPDATE_TASK or ADD_ACTIVITY
+  confidenceScore    Float            @default(0.0)
+  decisionReason     String?          @db.Text
+  reviewedBy         String?
+  reviewNotes        String?
+  clickupTaskId      String?
+  clickupTaskUrl     String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  syncLogs           SyncLog[]
+
+  @@index([status])
+  @@index([action])
+}
+
+model ClickUpTask {
+  id              String      @id @default(uuid())
+  clickUpId       String      @unique // ClickUp task ID e.g. "867y4k9a"
+  url             String
+  title           String
+  description     String?     @db.Text
+  status          String?
+  listId          String
+  repositoryId    String
+  repository      Repository  @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  linkedCommitShas String[]   @default([])
+  lastSyncedAt    DateTime    @default(now())
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+}
+
+model SyncLog {
+  id             String          @id @default(uuid())
+  repositoryId   String
+  repository     Repository      @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  suggestionId   String?
+  suggestion     TaskSuggestion? @relation(fields: [suggestionId], references: [id], onDelete: SetNull)
+  action         String
+  clickUpTaskId  String?
+  status         String          // SUCCESS, FAILED, RETRIED
+  durationMs     Int             @default(0)
+  errorMessage   String?         @db.Text
+  details        Json?
+  createdAt      DateTime        @default(now())
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String   // e.g. "USER_LOGIN", "REPO_CONNECTED", "SUGGESTION_APPROVED"
+  entityType String?  // "Repository", "TaskSuggestion", "Integration"
+  entityId   String?
+  details    Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([action])
+  @@index([createdAt])
+}

@@ -1,0 +1,859 @@
+// API Base URL
+const API_BASE = '/api';
+
+interface DashboardStats {
+  overview: {
+    totalRepositories: number;
+    totalCommits: number;
+    totalTasksCreated: number;
+    totalTasksUpdated: number;
+    pendingReview: number;
+    failedSyncs: number;
+  };
+  recentActivities: any[];
+  recentTasks: any[];
+}
+
+interface Repository {
+  id: string;
+  fullName: string;
+  isActive: boolean;
+  createdAt: string;
+  config?: {
+    operatingMode: string;
+    targetListId?: string;
+    autoApproveMinScore: number;
+    branchFilters: string[];
+  };
+  _count?: {
+    commits: number;
+    taskSuggestions: number;
+    clickupTasks: number;
+  };
+}
+
+interface Suggestion {
+  id: string;
+  proposedTitle: string;
+  proposedDescription: string;
+  action: string;
+  status: string;
+  confidenceScore: number;
+  decisionReason: string;
+  clickupTaskId?: string;
+  clickupTaskUrl?: string;
+  repository?: { fullName: string };
+  commit?: { sha: string; message: string; branch: string; authorName: string };
+  analysis?: {
+    category: string;
+    suggestedPriority: string;
+    affectedModules: string[];
+  };
+}
+
+// State
+let currentTab = 'dashboard';
+let stats: DashboardStats | null = null;
+let repositories: Repository[] = [];
+let suggestions: Suggestion[] = [];
+let syncLogs: any[] = [];
+let settings: any = null;
+let clickUpWorkspaces: any[] = [];
+let clickUpLists: any[] = [];
+let selectedWorkspaceId = '';
+let selectedListId = '';
+
+async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${url}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(err);
+  }
+  return res.json();
+}
+
+// Initial Data Load
+async function init() {
+  render();
+  try {
+    await Promise.all([
+      loadDashboard(),
+      loadRepositories(),
+      loadSuggestions(),
+      loadSettings(),
+    ]);
+  } catch (e: any) {
+    console.error('Data load error:', e);
+  }
+  render();
+}
+
+async function loadDashboard() {
+  stats = await fetchJson<DashboardStats>('/dashboard/stats');
+}
+
+async function loadRepositories() {
+  repositories = await fetchJson<Repository[]>('/repositories');
+}
+
+async function loadSuggestions() {
+  suggestions = await fetchJson<Suggestion[]>('/review/suggestions');
+}
+
+async function loadSettings() {
+  settings = await fetchJson<any>('/settings');
+}
+
+async function loadLogs() {
+  syncLogs = await fetchJson<any[]>('/logs/sync');
+}
+
+async function loadClickUpWorkspaces() {
+  try {
+    clickUpWorkspaces = await fetchJson<any[]>('/clickup/workspaces');
+    if (clickUpWorkspaces.length > 0 && !selectedWorkspaceId) {
+      selectedWorkspaceId = clickUpWorkspaces[0].id;
+    }
+  } catch (err) {
+    console.warn('Clickup workspaces load error:', err);
+  }
+}
+
+// Render Shell
+function render() {
+  const app = document.getElementById('app');
+  if (!app) return;
+
+  app.innerHTML = `
+    <!-- Top Navigation Bar -->
+    <header class="bg-slate-950/80 backdrop-blur border-b border-slate-800 sticky top-0 z-50">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+        <div class="flex items-center space-x-3">
+          <img src="/logo-transparent.png" alt="Git-ClickUp Bridge Logo" class="h-10 w-10 object-contain rounded-xl drop-shadow-[0_4px_12px_rgba(123,104,238,0.35)]" />
+          <div>
+            <div class="flex items-center space-x-2">
+              <span class="text-base font-bold tracking-tight text-white">Git-ClickUp Bridge</span>
+              <span class="px-2 py-0.5 text-[10px] font-semibold bg-brand-500/20 text-brand-400 rounded-full border border-brand-500/30">v1.0</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-none">Code more. Manage less.</p>
+          </div>
+        </div>
+
+        <nav class="flex items-center space-x-1 sm:space-x-2">
+          ${navButton('dashboard', '📊 Dashboard')}
+          ${navButton('repositories', '📦 Repositories')}
+          ${navButton('review', `⚖️ Task Review ${suggestions.filter(s => s.status === 'PENDING_REVIEW').length > 0 ? `<span class="ml-1 px-1.5 py-0.2 bg-amber-500 text-slate-950 font-bold rounded-full text-[10px]">${suggestions.filter(s => s.status === 'PENDING_REVIEW').length}</span>` : ''}`)}
+          ${navButton('clickup', '🎯 ClickUp Setup')}
+          ${navButton('logs', '📜 Logs')}
+          ${navButton('settings', '⚙️ Settings')}
+        </nav>
+
+        <div class="flex items-center space-x-3">
+          <div class="flex items-center space-x-1.5 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-full text-xs">
+            <span class="h-2 w-2 rounded-full ${settings?.clickup?.isConfigured ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}"></span>
+            <span class="text-slate-300 font-medium">${settings?.clickup?.isConfigured ? 'ClickUp Online' : 'ClickUp Disconnected'}</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      ${renderContent()}
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-slate-950 border-t border-slate-900 py-6 text-center text-xs text-slate-500">
+      <p>Git-ClickUp Bridge &copy; 2026. Empowering developers to build without friction.</p>
+    </footer>
+  `;
+
+  // Attach event handlers
+  setupEvents();
+}
+
+function navButton(tab: string, label: string): string {
+  const active = currentTab === tab;
+  return `
+    <button 
+      data-tab="${tab}" 
+      class="tab-btn px-3.5 py-2 text-xs font-semibold rounded-lg transition-all duration-150 flex items-center ${
+        active 
+          ? 'bg-brand-600 text-white shadow-md shadow-brand-600/30' 
+          : 'text-slate-400 hover:text-white hover:bg-slate-800'
+      }">
+      ${label}
+    </button>
+  `;
+}
+
+function renderContent(): string {
+  switch (currentTab) {
+    case 'dashboard':
+      return renderDashboard();
+    case 'repositories':
+      return renderRepositories();
+    case 'review':
+      return renderReview();
+    case 'clickup':
+      return renderClickUp();
+    case 'logs':
+      return renderLogs();
+    case 'settings':
+      return renderSettings();
+    default:
+      return renderDashboard();
+  }
+}
+
+// 1. DASHBOARD VIEW
+function renderDashboard(): string {
+  const o = stats?.overview || {
+    totalRepositories: 0,
+    totalCommits: 0,
+    totalTasksCreated: 0,
+    totalTasksUpdated: 0,
+    pendingReview: 0,
+    failedSyncs: 0,
+  };
+
+  return `
+    <div class="space-y-8">
+      <!-- Metric Cards Grid -->
+      <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+        ${statCard('Connected Repos', o.totalRepositories, '📦', 'text-indigo-400', 'bg-indigo-950/40 border-indigo-900/50')}
+        ${statCard('Commits Analyzed', o.totalCommits, '🔍', 'text-cyan-400', 'bg-cyan-950/40 border-cyan-900/50')}
+        ${statCard('Tasks Created', o.totalTasksCreated, '✨', 'text-emerald-400', 'bg-emerald-950/40 border-emerald-900/50')}
+        ${statCard('Tasks Updated', o.totalTasksUpdated, '🔄', 'text-blue-400', 'bg-blue-950/40 border-blue-900/50')}
+        ${statCard('Pending Review', o.pendingReview, '⏳', 'text-amber-400', 'bg-amber-950/40 border-amber-900/50')}
+        ${statCard('Failed Syncs', o.failedSyncs, '⚠️', 'text-rose-400', 'bg-rose-950/40 border-rose-900/50')}
+      </div>
+
+      <!-- Quick Action / Webhook Banner -->
+      <div class="bg-gradient-to-r from-brand-900/40 via-indigo-950/30 to-slate-900 border border-brand-500/30 rounded-2xl p-6 relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div>
+          <span class="text-xs font-bold text-brand-400 uppercase tracking-wider">Automated Webhook Endpoint</span>
+          <h2 class="text-xl font-bold text-white mt-1">Ready to receive GitHub webhook triggers</h2>
+          <p class="text-sm text-slate-300 mt-1 max-w-xl">
+            Configure your GitHub repo to dispatch events to: <code class="px-2 py-0.5 bg-slate-950 rounded text-brand-300 border border-brand-500/30">POST /api/webhooks/github</code> with signature verification.
+          </p>
+        </div>
+        <div class="flex gap-2">
+          <button id="btn-quick-test" class="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
+            🚀 Trigger Test Webhook
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Recent Activities -->
+        <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-base font-bold text-white flex items-center gap-2">
+              <span>💻</span> Recent Development Activities
+            </h3>
+            <span class="text-xs text-slate-500">${stats?.recentActivities?.length || 0} recent commits</span>
+          </div>
+          
+          <div class="space-y-3">
+            ${(stats?.recentActivities && stats.recentActivities.length > 0) ? stats.recentActivities.map(c => `
+              <div class="p-3.5 bg-slate-900/70 border border-slate-800/80 rounded-xl hover:border-slate-700 transition">
+                <div class="flex items-start justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2 py-0.5 bg-slate-800 text-slate-300 rounded font-mono text-[11px]">${c.sha.slice(0, 7)}</span>
+                    <span class="text-xs text-indigo-400 font-semibold">${c.repository?.fullName || 'Repo'}</span>
+                    <span class="text-xs text-slate-500">• branch: ${c.branch}</span>
+                  </div>
+                  <span class="text-[11px] text-slate-500">${new Date(c.createdAt).toLocaleTimeString()}</span>
+                </div>
+                <p class="text-sm text-slate-200 mt-2 font-medium">${escapeHtml(c.message.split('\n')[0])}</p>
+                <div class="mt-2 flex items-center justify-between text-xs text-slate-400">
+                  <span>Author: ${c.authorName || 'Dev'}</span>
+                  <span class="text-[11px] text-slate-500">${c.changedFiles?.length || 0} files</span>
+                </div>
+              </div>
+            `).join('') : `
+              <div class="text-center py-10 text-slate-500 text-xs">
+                No development activities recorded yet. Push a commit or trigger a test webhook!
+              </div>
+            `}
+          </div>
+        </div>
+
+        <!-- Recent ClickUp Tasks Generated -->
+        <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-base font-bold text-white flex items-center gap-2">
+              <span>🎯</span> Recent ClickUp Tasks Generated
+            </h3>
+            <span class="text-xs text-slate-500">${stats?.recentTasks?.length || 0} synchronized</span>
+          </div>
+
+          <div class="space-y-3">
+            ${(stats?.recentTasks && stats.recentTasks.length > 0) ? stats.recentTasks.map(t => `
+              <div class="p-3.5 bg-slate-900/70 border border-slate-800/80 rounded-xl hover:border-slate-700 transition flex items-start justify-between">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="px-2 py-0.5 bg-emerald-950 text-emerald-400 border border-emerald-800/50 rounded font-mono text-[11px]">#${t.clickUpId}</span>
+                    <span class="text-xs text-slate-400">${t.repository?.fullName || 'Repo'}</span>
+                  </div>
+                  <h4 class="text-sm font-semibold text-white mt-1.5">${escapeHtml(t.title)}</h4>
+                </div>
+                <a href="${t.url}" target="_blank" class="px-3 py-1 bg-slate-800 hover:bg-brand-600 text-slate-300 hover:text-white rounded-lg text-xs font-semibold transition ml-3 whitespace-nowrap">
+                  Open ↗
+                </a>
+              </div>
+            `).join('') : `
+              <div class="text-center py-10 text-slate-500 text-xs">
+                No ClickUp tasks created yet.
+              </div>
+            `}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function statCard(title: string, value: number, icon: string, colorClass: string, bgClass: string): string {
+  return `
+    <div class="p-4 rounded-xl border ${bgClass} transition">
+      <div class="flex items-center justify-between">
+        <span class="text-lg">${icon}</span>
+        <span class="text-2xl font-black ${colorClass}">${value}</span>
+      </div>
+      <p class="text-xs font-semibold text-slate-400 mt-2">${title}</p>
+    </div>
+  `;
+}
+
+// 2. REPOSITORY VIEW
+function renderRepositories(): string {
+  return `
+    <div class="space-y-6">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-xl font-bold text-white">Connected Repositories</h2>
+          <p class="text-xs text-slate-400 mt-1">Manage GitHub repositories and configure per-repository ClickUp target lists.</p>
+        </div>
+        <button id="btn-add-repo" class="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
+          + Register Repository
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        ${repositories.map(r => `
+          <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-5 hover:border-slate-700 transition">
+            <div class="flex items-start justify-between">
+              <div>
+                <div class="flex items-center gap-2">
+                  <h3 class="text-base font-bold text-white font-mono">${escapeHtml(r.fullName)}</h3>
+                  <span class="px-2 py-0.5 rounded text-[10px] font-bold ${r.isActive ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-slate-800 text-slate-400'}">
+                    ${r.isActive ? 'ACTIVE' : 'PAUSED'}
+                  </span>
+                </div>
+                <p class="text-xs text-slate-400 mt-1">Mode: <strong class="text-indigo-400">${r.config?.operatingMode || 'AUTOMATIC'}</strong> | Min Confidence: <strong>${((r.config?.autoApproveMinScore || 0.8) * 100).toFixed(0)}%</strong></p>
+              </div>
+              <button data-toggle-repo="${r.id}" class="text-xs px-2.5 py-1 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 rounded-lg">
+                ${r.isActive ? 'Pause' : 'Activate'}
+              </button>
+            </div>
+
+            <div class="mt-4 pt-3 border-t border-slate-900 grid grid-cols-3 gap-2 text-center text-xs">
+              <div class="p-2 bg-slate-900/50 rounded-lg">
+                <span class="text-slate-500 block text-[10px]">Commits</span>
+                <span class="font-bold text-white">${r._count?.commits || 0}</span>
+              </div>
+              <div class="p-2 bg-slate-900/50 rounded-lg">
+                <span class="text-slate-500 block text-[10px]">Suggestions</span>
+                <span class="font-bold text-white">${r._count?.taskSuggestions || 0}</span>
+              </div>
+              <div class="p-2 bg-slate-900/50 rounded-lg">
+                <span class="text-slate-500 block text-[10px]">ClickUp Tasks</span>
+                <span class="font-bold text-emerald-400">${r._count?.clickupTasks || 0}</span>
+              </div>
+            </div>
+
+            <div class="mt-4 flex items-center justify-between text-xs">
+              <span class="text-slate-500 text-[11px]">List ID: <code class="text-slate-300">${r.config?.targetListId || 'Not configured'}</code></span>
+              <button data-edit-repo="${r.id}" class="text-xs text-brand-400 hover:text-brand-300 font-semibold">
+                Configure List & Rules &rarr;
+              </button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+
+      ${repositories.length === 0 ? `
+        <div class="text-center py-16 bg-slate-950/40 border border-dashed border-slate-800 rounded-2xl">
+          <p class="text-slate-400 text-sm">No repositories connected yet.</p>
+          <button id="btn-add-repo-empty" class="mt-3 px-4 py-2 bg-brand-600 text-white font-semibold text-xs rounded-xl">Register your first repository</button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+// 3. TASK REVIEW CENTER
+function renderReview(): string {
+  const pending = suggestions.filter(s => s.status === 'PENDING_REVIEW');
+  const past = suggestions.filter(s => s.status !== 'PENDING_REVIEW');
+
+  return `
+    <div class="space-y-6">
+      <div>
+        <h2 class="text-xl font-bold text-white">Task Review Center</h2>
+        <p class="text-xs text-slate-400 mt-1">Review AI-synthesized task suggestions, edit proposed descriptions, and approve or reject synchronizations.</p>
+      </div>
+
+      <div class="space-y-4">
+        <h3 class="text-sm font-bold uppercase tracking-wider text-amber-400 flex items-center gap-2">
+          <span>⏳</span> Pending Review (${pending.length})
+        </h3>
+
+        ${pending.length > 0 ? pending.map(s => `
+          <div class="bg-slate-950/80 border border-amber-900/40 rounded-2xl p-6 shadow-xl space-y-4">
+            <div class="flex items-start justify-between">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 bg-brand-950 border border-brand-800 text-brand-300 rounded font-bold text-[10px]">${s.action}</span>
+                  <span class="px-2 py-0.5 bg-indigo-950 text-indigo-300 rounded text-[10px] font-semibold">${s.analysis?.category || 'Feature'}</span>
+                  <span class="px-2 py-0.5 bg-slate-800 text-slate-300 rounded text-[10px] font-mono">Conf: ${(s.confidenceScore * 100).toFixed(0)}%</span>
+                  <span class="text-xs text-slate-500 font-medium">${s.repository?.fullName || 'Repo'}</span>
+                </div>
+                <h4 class="text-lg font-bold text-white mt-2">${escapeHtml(s.proposedTitle)}</h4>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <button data-approve="${s.id}" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-emerald-600/30 transition">
+                  ✓ Approve & Sync
+                </button>
+                <button data-reject="${s.id}" class="px-3 py-2 bg-rose-950/60 border border-rose-800/80 hover:bg-rose-900 text-rose-300 font-semibold text-xs rounded-xl transition">
+                  ✕ Reject
+                </button>
+              </div>
+            </div>
+
+            <!-- AI Reasoning -->
+            <div class="p-3 bg-slate-900/80 border border-slate-800 rounded-xl text-xs text-slate-300">
+              <strong class="text-amber-400">AI Reasoning:</strong> ${escapeHtml(s.decisionReason)}
+            </div>
+
+            <!-- Description Preview -->
+            <div class="p-4 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-300 whitespace-pre-wrap font-sans max-h-48 overflow-y-auto">
+              ${escapeHtml(s.proposedDescription)}
+            </div>
+          </div>
+        `).join('') : `
+          <div class="text-center py-12 bg-slate-950/40 border border-slate-800/60 rounded-2xl text-xs text-slate-500">
+            🎉 All suggestions have been reviewed! No items pending approval.
+          </div>
+        `}
+
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2 mt-8">
+          <span>📜</span> Recent Processed Suggestions (${past.length})
+        </h3>
+        <div class="space-y-3">
+          ${past.slice(0, 10).map(s => `
+            <div class="p-4 bg-slate-950/40 border border-slate-900 rounded-xl flex items-center justify-between text-xs">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-bold ${
+                    s.status === 'SYNCED' ? 'bg-emerald-950 text-emerald-400' : s.status === 'REJECTED' ? 'bg-rose-950 text-rose-400' : 'bg-slate-800 text-slate-400'
+                  }">${s.status}</span>
+                  <span class="font-semibold text-white">${escapeHtml(s.proposedTitle)}</span>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-1">${s.repository?.fullName || 'Repo'} • Commit: ${s.commit?.sha?.slice(0, 7) || 'N/A'}</p>
+              </div>
+
+              ${s.clickupTaskUrl ? `
+                <a href="${s.clickupTaskUrl}" target="_blank" class="px-2.5 py-1 bg-slate-900 text-brand-400 hover:text-white rounded border border-slate-800 font-semibold">
+                  View ClickUp Task ↗
+                </a>
+              ` : ''}
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// 4. CLICKUP INTEGRATION VIEW
+function renderClickUp(): string {
+  return `
+    <div class="max-w-3xl space-y-6">
+      <div>
+        <h2 class="text-xl font-bold text-white">ClickUp Integration</h2>
+        <p class="text-xs text-slate-400 mt-1">Configure your ClickUp Personal API Token and browse target spaces & lists.</p>
+      </div>
+
+      <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <h3 class="text-base font-bold text-white">ClickUp Authentication</h3>
+        <p class="text-xs text-slate-400">
+          Obtain your token in ClickUp via <strong>Settings &rarr; Apps &rarr; API Token</strong> (starts with <code>pk_...</code>).
+        </p>
+
+        <div class="space-y-2">
+          <label class="text-xs font-semibold text-slate-300">Personal API Token</label>
+          <div class="flex gap-2">
+            <input 
+              id="clickup-token-input" 
+              type="password" 
+              placeholder="pk_282676290_..." 
+              class="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-brand-500"
+            />
+            <button id="btn-save-token" class="px-5 py-2.5 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
+              Save & Connect
+            </button>
+          </div>
+        </div>
+
+        <div id="clickup-status-msg" class="text-xs"></div>
+      </div>
+
+      <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-bold text-white">Browse Workspaces & Lists</h3>
+          <button id="btn-load-workspaces" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 font-semibold rounded-lg">
+            Fetch Workspaces
+          </button>
+        </div>
+
+        <div id="workspaces-container" class="space-y-3 text-xs text-slate-400">
+          <p>Click "Fetch Workspaces" to inspect available ClickUp teams and lists.</p>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// 5. LOGS VIEW
+function renderLogs(): string {
+  return `
+    <div class="space-y-6">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-xl font-bold text-white">Synchronization & Audit Logs</h2>
+          <p class="text-xs text-slate-400 mt-1">Full audit trail of webhook payloads, commit AI decisions, and ClickUp API dispatches.</p>
+        </div>
+        <button id="btn-refresh-logs" class="px-3 py-1.5 bg-slate-800 text-slate-300 hover:text-white rounded-lg text-xs font-semibold">
+          Refresh
+        </button>
+      </div>
+
+      <div class="bg-slate-950/60 border border-slate-800 rounded-2xl overflow-hidden">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-900 border-b border-slate-800 text-slate-400 uppercase text-[10px] tracking-wider">
+            <tr>
+              <th class="px-4 py-3">Timestamp</th>
+              <th class="px-4 py-3">Repository</th>
+              <th class="px-4 py-3">Action</th>
+              <th class="px-4 py-3">Status</th>
+              <th class="px-4 py-3">Task ID</th>
+              <th class="px-4 py-3">Duration</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-900">
+            ${syncLogs.length > 0 ? syncLogs.map(l => `
+              <tr class="hover:bg-slate-900/50">
+                <td class="px-4 py-3 text-slate-400 font-mono text-[11px]">${new Date(l.createdAt).toLocaleTimeString()}</td>
+                <td class="px-4 py-3 font-semibold text-slate-300">${l.repository?.fullName || '-'}</td>
+                <td class="px-4 py-3 font-mono text-indigo-400">${l.action}</td>
+                <td class="px-4 py-3">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-bold ${l.status === 'SUCCESS' ? 'bg-emerald-950 text-emerald-400' : 'bg-rose-950 text-rose-400'}">
+                    ${l.status}
+                  </span>
+                </td>
+                <td class="px-4 py-3 font-mono text-slate-300">${l.clickUpTaskId || '-'}</td>
+                <td class="px-4 py-3 text-slate-500">${l.durationMs}ms</td>
+              </tr>
+            `).join('') : `
+              <tr>
+                <td colspan="6" class="px-4 py-8 text-center text-slate-500">No sync logs recorded yet.</td>
+              </tr>
+            `}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+// 6. SETTINGS VIEW
+function renderSettings(): string {
+  return `
+    <div class="max-w-2xl space-y-6">
+      <div>
+        <h2 class="text-xl font-bold text-white">System Settings</h2>
+        <p class="text-xs text-slate-400 mt-1">Platform parameters, AI provider configuration, and security options.</p>
+      </div>
+
+      <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <h3 class="text-base font-bold text-white">AI Provider Configuration</h3>
+        
+        <div class="space-y-3 text-xs">
+          <div class="flex items-center justify-between p-3 bg-slate-900 rounded-xl">
+            <div>
+              <span class="font-semibold text-white block">Provider</span>
+              <span class="text-slate-400 text-[11px]">OpenAI-compatible interface</span>
+            </div>
+            <span class="px-2 py-1 bg-brand-950 text-brand-300 rounded font-mono font-bold">${settings?.ai?.provider || 'openai-compatible'}</span>
+          </div>
+
+          <div class="flex items-center justify-between p-3 bg-slate-900 rounded-xl">
+            <div>
+              <span class="font-semibold text-white block">Active Model</span>
+              <span class="text-slate-400 text-[11px]">Configured via OPENAI_MODEL</span>
+            </div>
+            <span class="px-2 py-1 bg-slate-800 text-slate-300 rounded font-mono">${settings?.ai?.model || 'gpt-4o-mini'}</span>
+          </div>
+
+          <div class="flex items-center justify-between p-3 bg-slate-900 rounded-xl">
+            <div>
+              <span class="font-semibold text-white block">API Key Status</span>
+              <span class="text-slate-400 text-[11px]">Used for semantic reasoning & categorization</span>
+            </div>
+            <span class="px-2 py-1 rounded font-bold ${settings?.ai?.hasApiKey ? 'bg-emerald-950 text-emerald-400' : 'bg-amber-950 text-amber-400'}">
+              ${settings?.ai?.hasApiKey ? 'Configured (Active)' : 'Deterministic Fallback Active'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <h3 class="text-base font-bold text-white">Security & Redaction</h3>
+        <p class="text-xs text-slate-400 leading-relaxed">
+          Git-ClickUp Bridge automatically scans all diffs and commit messages for API keys, bearer tokens, AWS credentials, and environment passwords before passing context to AI engines.
+        </p>
+        <div class="p-3 bg-slate-900 rounded-xl text-xs text-emerald-400 font-semibold flex items-center gap-2">
+          <span>🛡️</span> Zero-Leak Pre-Processing Filter Active
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// Helpers
+function escapeHtml(str: string): string {
+  if (!str) return '';
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function setupEvents() {
+  // Tab switching
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const target = (e.currentTarget as HTMLElement).dataset.tab;
+      if (target) {
+        currentTab = target;
+        if (currentTab === 'logs') await loadLogs();
+        if (currentTab === 'review') await loadSuggestions();
+        render();
+      }
+    });
+  });
+
+  // Quick test webhook button
+  const quickTestBtn = document.getElementById('btn-quick-test');
+  if (quickTestBtn) {
+    quickTestBtn.addEventListener('click', async () => {
+      quickTestBtn.innerText = 'Sending...';
+      try {
+        const payload = {
+          ref: 'refs/heads/main',
+          repository: {
+            full_name: repositories[0]?.fullName || 'gcb-developer/super-app',
+            name: 'super-app',
+          },
+          commits: [
+            {
+              id: 'c0ffee' + Math.floor(Math.random() * 900000 + 100000),
+              message: 'feat(auth): implement oauth2 refresh token rotation and revocation endpoints',
+              author: { name: 'Sarah Jenkins', email: 'sarah@example.com' },
+              url: 'https://github.com/developer/app/commit/c0ffee',
+              added: ['src/auth/refresh.service.ts'],
+              modified: ['src/auth/auth.controller.ts'],
+              removed: [],
+            },
+          ],
+        };
+
+        await fetch(`${API_BASE}/webhooks/github`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-github-delivery': 'del_' + Date.now(),
+            'x-github-event': 'push',
+          },
+          body: JSON.stringify(payload),
+        });
+
+        alert('Webhook sent! Waiting 2 seconds for AI analysis & task decision...');
+        setTimeout(async () => {
+          await loadDashboard();
+          await loadSuggestions();
+          render();
+        }, 2000);
+      } catch (err: any) {
+        alert('Webhook trigger error: ' + err.message);
+      } finally {
+        quickTestBtn.innerText = '🚀 Trigger Test Webhook';
+      }
+    });
+  }
+
+  // Add Repository button
+  const addRepoBtn = document.getElementById('btn-add-repo') || document.getElementById('btn-add-repo-empty');
+  if (addRepoBtn) {
+    addRepoBtn.addEventListener('click', async () => {
+      const fullName = prompt('Enter GitHub repository full name (e.g. acme/payment-service):', 'acme/payment-service');
+      if (!fullName) return;
+
+      const targetListId = prompt('Enter target ClickUp List ID (optional):', '');
+      try {
+        await fetchJson('/repositories', {
+          method: 'POST',
+          body: JSON.stringify({ fullName, targetListId }),
+        });
+        await loadRepositories();
+        render();
+      } catch (err: any) {
+        alert('Failed to add repo: ' + err.message);
+      }
+    });
+  }
+
+  // Toggle active repo
+  document.querySelectorAll('[data-toggle-repo]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const id = (e.currentTarget as HTMLElement).dataset.toggleRepo;
+      if (id) {
+        await fetchJson(`/repositories/${id}/toggle`, { method: 'PATCH' });
+        await loadRepositories();
+        render();
+      }
+    });
+  });
+
+  // Edit repo config
+  document.querySelectorAll('[data-edit-repo]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const id = (e.currentTarget as HTMLElement).dataset.editRepo;
+      if (id) {
+        const targetListId = prompt('Enter Target ClickUp List ID for this repository:', '');
+        if (targetListId !== null) {
+          const mode = confirm('Press OK for AUTOMATIC mode (auto-sync when confident), or CANCEL for REVIEW mode (manual approval required).')
+            ? 'AUTOMATIC'
+            : 'REVIEW';
+          await fetchJson(`/repositories/${id}/config`, {
+            method: 'PATCH',
+            body: JSON.stringify({ targetListId, operatingMode: mode }),
+          });
+          await loadRepositories();
+          render();
+        }
+      }
+    });
+  });
+
+  // Approve suggestion
+  document.querySelectorAll('[data-approve]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const id = (e.currentTarget as HTMLElement).dataset.approve;
+      if (id) {
+        (e.currentTarget as HTMLButtonElement).innerText = 'Syncing...';
+        try {
+          await fetchJson(`/review/suggestions/${id}/approve`, { method: 'POST', body: JSON.stringify({}) });
+          await loadSuggestions();
+          await loadDashboard();
+          render();
+        } catch (err: any) {
+          alert('Sync error: ' + err.message);
+          render();
+        }
+      }
+    });
+  });
+
+  // Reject suggestion
+  document.querySelectorAll('[data-reject]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const id = (e.currentTarget as HTMLElement).dataset.reject;
+      if (id) {
+        const reason = prompt('Reason for rejection:', 'Not relevant for ClickUp');
+        await fetchJson(`/review/suggestions/${id}/reject`, {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        });
+        await loadSuggestions();
+        render();
+      }
+    });
+  });
+
+  // Save ClickUp token
+  const saveTokenBtn = document.getElementById('btn-save-token');
+  if (saveTokenBtn) {
+    saveTokenBtn.addEventListener('click', async () => {
+      const input = document.getElementById('clickup-token-input') as HTMLInputElement;
+      const statusMsg = document.getElementById('clickup-status-msg');
+      if (!input?.value) return;
+
+      try {
+        await fetchJson('/clickup/token', {
+          method: 'POST',
+          body: JSON.stringify({ token: input.value }),
+        });
+        const verify = await fetchJson<any>('/clickup/verify');
+        if (verify.authenticated) {
+          if (statusMsg) statusMsg.innerHTML = `<span class="text-emerald-400">✓ Connected as <strong>${verify.user?.username}</strong> (${verify.user?.email})</span>`;
+          await loadSettings();
+        } else {
+          if (statusMsg) statusMsg.innerHTML = `<span class="text-rose-400">✕ Token invalid or unauthorized.</span>`;
+        }
+      } catch (err: any) {
+        if (statusMsg) statusMsg.innerHTML = `<span class="text-rose-400">✕ Error: ${err.message}</span>`;
+      }
+    });
+  }
+
+  // Load ClickUp workspaces
+  const loadWsBtn = document.getElementById('btn-load-workspaces');
+  if (loadWsBtn) {
+    loadWsBtn.addEventListener('click', async () => {
+      const container = document.getElementById('workspaces-container');
+      if (container) container.innerHTML = 'Fetching teams...';
+      try {
+        await loadClickUpWorkspaces();
+        if (container) {
+          container.innerHTML = clickUpWorkspaces.map(w => `
+            <div class="p-3 bg-slate-900 border border-slate-800 rounded-xl">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-white">${escapeHtml(w.name)}</span>
+                <span class="text-slate-500 font-mono text-[10px]">Team ID: ${w.id}</span>
+              </div>
+            </div>
+          `).join('');
+        }
+      } catch (err: any) {
+        if (container) container.innerHTML = `<span class="text-rose-400">Failed: ${err.message}</span>`;
+      }
+    });
+  }
+
+  // Refresh logs button
+  const refreshLogsBtn = document.getElementById('btn-refresh-logs');
+  if (refreshLogsBtn) {
+    refreshLogsBtn.addEventListener('click', async () => {
+      await loadLogs();
+      render();
+    });
+  }
+}
+
+// Start
+init();
