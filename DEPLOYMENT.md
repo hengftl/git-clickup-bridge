@@ -39,7 +39,7 @@ Ideal for trying out GCB or running it for personal/open-source repositories com
 2. Configure the service:
    - **Root Directory:** `backend`
    - **Runtime:** `Node`
-   - **Build Command:** `npm ci && npx prisma generate && npm run build`
+   - **Build Command:** `npm ci --include=dev && npx prisma generate && npm run build`
    - **Start Command:** `npx prisma db push && node dist/main`
    - **Instance Type:** `Free`
 3. Add the following **Environment Variables**:

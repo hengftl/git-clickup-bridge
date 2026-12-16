@@ -195,7 +195,7 @@ GCB is designed to be self-hosted at **$0 cost**. Because webhooks are processed
 #### Quick Start: Option 1 ($0 Cloud Stack)
 1. **Database:** Create a free PostgreSQL database on [Neon](https://neon.tech) and copy the `DATABASE_URL`.
 2. **Backend:** Deploy `backend/` to [Render](https://render.com) (Free Web Service):
-   - **Build:** `npm ci && npx prisma generate && npm run build`
+   - **Build:** `npm ci --include=dev && npx prisma generate && npm run build`
    - **Start:** `npx prisma db push && node dist/main`
    - Add a free 10-minute `GET` ping to `https://<your-backend>.onrender.com/api/docs` via [cron-job.org](https://cron-job.org) so Render stays awake and GitHub webhooks never time out.
 3. **Frontend:** Deploy `frontend/` to [Vercel](https://vercel.com) with a `frontend/vercel.json` rewrite proxying `/api/:path*` to your Render URL.
