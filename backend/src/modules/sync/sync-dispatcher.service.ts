@@ -229,9 +229,9 @@ export class SyncDispatcherService {
 
       // Save local ClickUp task mapping
       await this.prisma.clickUpTask.upsert({
-        where: { clickUpId },
+        where: { clickUpId: clickupId },
         create: {
-          clickUpId,
+          clickUpId: clickupId,
           url: clickupUrl,
           title: suggestion.proposedTitle,
           description: suggestion.proposedDescription,
