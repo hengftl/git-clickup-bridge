@@ -1,8 +1,9 @@
-import { Controller, Get, Post, Body, Param, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, BadRequestException } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { ClickUpService } from './clickup.service';
 import { PrismaService } from '../../database/prisma.service';
 import { encryptSecret } from '../../common/security/crypto.util';
+import { SaveClickUpTokenDto } from './dto/clickup.dto';
 
 @ApiTags('ClickUp')
 @Controller('clickup')
@@ -20,8 +21,11 @@ export class ClickUpController {
 
   @ApiOperation({ summary: 'Save ClickUp API Personal Token' })
   @Post('token')
-  async saveToken(@Body('token') token: string) {
-    if (!token) throw new Error('Token is required');
+  async saveToken(@Body() body: SaveClickUpTokenDto) {
+    const token = body.token?.trim();
+    if (!token) {
+      throw new BadRequestException('ClickUp API token is required.');
+    }
     const encrypted = encryptSecret(token);
     await this.prisma.integration.upsert({
       where: { provider: 'clickup' },

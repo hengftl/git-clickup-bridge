@@ -20,7 +20,6 @@ export class SyncDispatcherService {
    * Process a commit through AI Analysis, Decision Engine, and ClickUp Sync.
    */
   async processCommit(commitId: string) {
-    const startTime = Date.now();
     const commit = await this.prisma.commit.findUnique({
       where: { id: commitId },
       include: {
@@ -99,18 +98,20 @@ export class SyncDispatcherService {
 
     // 6. If decision is APPROVED, perform immediate sync to ClickUp
     if (decision.status === SuggestionStatus.APPROVED && config?.targetListId) {
-      await this.executeClickUpSync(suggestion.id, config.targetListId, commit, aiOutput);
+      await this.executeClickUpSync(suggestion.id, config.targetListId, commit);
     } else {
-      this.logger.log(`Suggestion ${suggestion.id} kept at status ${decision.status}. Awaiting manual approval or ignored.`);
+      this.logger.log(
+        `Suggestion ${suggestion.id} kept at status ${decision.status}. Awaiting manual approval or ignored.`,
+      );
     }
 
     return suggestion;
   }
 
   /**
-   * Execute actual ClickUp task creation or update
+   * Execute actual ClickUp task creation, update, or activity comment
    */
-  async executeClickUpSync(suggestionId: string, listId: string, commitParam?: any, aiOutputParam?: any) {
+  async executeClickUpSync(suggestionId: string, listId: string, commitParam?: any) {
     const startTime = Date.now();
     const suggestion = await this.prisma.taskSuggestion.findUnique({
       where: { id: suggestionId },
@@ -124,110 +125,169 @@ export class SyncDispatcherService {
 
     const commit = commitParam || suggestion.commit;
     const repo = commit?.repository;
+    const repoId = repo?.id || suggestion.repositoryId;
+    const shortSha = commit?.sha ? commit.sha.slice(0, 7) : 'unknown';
+    const commitUrl = commit?.url || '#';
+    const author = commit?.authorName || 'developer';
 
     try {
-      if (suggestion.action === ActionDecision.CREATE_TASK) {
-        // Priority mapping: URGENT: 1, HIGH: 2, NORMAL: 3, LOW: 4
-        const priorityMap: Record<string, number> = {
-          URGENT: 1,
-          HIGH: 2,
-          NORMAL: 3,
-          LOW: 4,
-        };
-        const priority = suggestion.analysis ? priorityMap[suggestion.analysis.suggestedPriority] || 3 : 3;
+      // Determine effective target task ID for UPDATE_TASK / ADD_ACTIVITY
+      let targetTaskId = suggestion.targetClickUpTaskId || undefined;
 
-        const taskRes = await this.clickUpService.createTask(listId, {
-          name: suggestion.proposedTitle,
-          description: `${suggestion.proposedDescription}\n\n**Commit Reference:** [${commit.sha.slice(0, 7)}](${commit.url || '#'}) by @${commit.authorName || 'developer'}`,
-          priority,
-          tags: suggestion.analysis?.affectedModules || [],
+      if (suggestion.action === ActionDecision.ADD_ACTIVITY && !targetTaskId) {
+        // Attach activity to the most recently synced ClickUp task in this repository if available
+        const recentTask = await this.prisma.clickUpTask.findFirst({
+          where: { repositoryId: repoId },
+          orderBy: { lastSyncedAt: 'desc' },
         });
+        targetTaskId = recentTask?.clickUpId;
+      }
 
-        const clickupId = taskRes.id;
-        const clickupUrl = taskRes.url || `https://app.clickup.com/t/${clickupId}`;
+      if (
+        (suggestion.action === ActionDecision.UPDATE_TASK ||
+          suggestion.action === ActionDecision.ADD_ACTIVITY) &&
+        targetTaskId
+      ) {
+        const prefix =
+          suggestion.action === ActionDecision.ADD_ACTIVITY
+            ? '💬 **Activity via Git-ClickUp Bridge**'
+            : '🔄 **Update via Git-ClickUp Bridge**';
 
-        // Save local ClickUp task mapping
-        await this.prisma.clickUpTask.upsert({
-          where: { clickUpId: clickupId },
-          create: {
-            clickUpId: clickupId,
-            url: clickupUrl,
-            title: suggestion.proposedTitle,
-            description: suggestion.proposedDescription,
-            listId,
-            repositoryId: repo.id,
-            linkedCommitShas: [commit.sha],
-          },
-          update: {
-            linkedCommitShas: { push: commit.sha },
-          },
-        });
+        await this.clickUpService.addComment(
+          targetTaskId,
+          `${prefix}\n\n${suggestion.proposedDescription}\n\nCommit: [${shortSha}](${commitUrl}) by @${author}`,
+        );
 
-        // Update Suggestion state
+        const taskUrl = `https://app.clickup.com/t/${targetTaskId}`;
+
+        if (commit?.sha) {
+          await this.prisma.clickUpTask.updateMany({
+            where: { clickUpId: targetTaskId },
+            data: { lastSyncedAt: new Date() },
+          });
+        }
+
         await this.prisma.taskSuggestion.update({
           where: { id: suggestion.id },
           data: {
             status: SuggestionStatus.SYNCED,
-            clickupTaskId: clickupId,
-            clickupTaskUrl: clickupUrl,
+            clickupTaskId: targetTaskId,
+            clickupTaskUrl: taskUrl,
           },
         });
 
-        // Add commit link comment
+        await this.prisma.syncLog.create({
+          data: {
+            repositoryId: repoId,
+            suggestionId: suggestion.id,
+            action: suggestion.action,
+            clickUpTaskId: targetTaskId,
+            status: 'SUCCESS',
+            durationMs: Date.now() - startTime,
+            details: { taskUrl, commitSha: commit?.sha },
+          },
+        });
+
+        this.logger.log(
+          `Successfully posted ${suggestion.action} to ClickUp task ${targetTaskId} for suggestion ${suggestion.id}`,
+        );
+        return;
+      }
+
+      if (suggestion.action === ActionDecision.IGNORE) {
+        await this.prisma.taskSuggestion.update({
+          where: { id: suggestion.id },
+          data: { status: SuggestionStatus.REJECTED },
+        });
+        return;
+      }
+
+      // CREATE_TASK (or fallback when UPDATE_TASK / ADD_ACTIVITY has no existing target task)
+      if (suggestion.action !== ActionDecision.CREATE_TASK) {
+        this.logger.warn(
+          `Suggestion ${suggestion.id} has action ${suggestion.action} without a targetClickUpTaskId; creating a new ClickUp task instead.`,
+        );
+      }
+
+      const priorityMap: Record<string, number> = {
+        URGENT: 1,
+        HIGH: 2,
+        NORMAL: 3,
+        LOW: 4,
+      };
+      const priority = suggestion.analysis ? priorityMap[suggestion.analysis.suggestedPriority] || 3 : 3;
+
+      const taskRes = await this.clickUpService.createTask(listId, {
+        name: suggestion.proposedTitle,
+        description: `${suggestion.proposedDescription}\n\n**Commit Reference:** [${shortSha}](${commitUrl}) by @${author}`,
+        priority,
+        tags: suggestion.analysis?.affectedModules || [],
+      });
+
+      const clickupId = taskRes.id;
+      const clickupUrl = taskRes.url || `https://app.clickup.com/t/${clickupId}`;
+
+      // Save local ClickUp task mapping
+      await this.prisma.clickUpTask.upsert({
+        where: { clickUpId },
+        create: {
+          clickUpId,
+          url: clickupUrl,
+          title: suggestion.proposedTitle,
+          description: suggestion.proposedDescription,
+          listId,
+          repositoryId: repoId,
+          linkedCommitShas: commit?.sha ? [commit.sha] : [],
+        },
+        update: {
+          lastSyncedAt: new Date(),
+          ...(commit?.sha ? { linkedCommitShas: { push: commit.sha } } : {}),
+        },
+      });
+
+      // Update Suggestion state
+      await this.prisma.taskSuggestion.update({
+        where: { id: suggestion.id },
+        data: {
+          status: SuggestionStatus.SYNCED,
+          clickupTaskId: clickupId,
+          clickupTaskUrl: clickupUrl,
+        },
+      });
+
+      // Add commit link comment
+      if (commit?.message) {
         await this.clickUpService.addComment(
           clickupId,
-          `🚀 **Git-ClickUp Bridge Sync**\nLinked commit [${commit.sha.slice(0, 7)}](${commit.url || '#'}): "${commit.message.split('\n')[0]}"`,
+          `🚀 **Git-ClickUp Bridge Sync**\nLinked commit [${shortSha}](${commitUrl}): "${commit.message.split('\n')[0]}"`,
         );
-
-        // Record Sync Log
-        await this.prisma.syncLog.create({
-          data: {
-            repositoryId: repo.id,
-            suggestionId: suggestion.id,
-            action: 'CREATE_TASK',
-            clickUpTaskId: clickupId,
-            status: 'SUCCESS',
-            durationMs: Date.now() - startTime,
-            details: { taskUrl: clickupUrl, commitSha: commit.sha },
-          },
-        });
-
-        this.logger.log(`Successfully created ClickUp task ${clickupId} for suggestion ${suggestion.id}`);
-      } else if (suggestion.action === ActionDecision.UPDATE_TASK && suggestion.targetClickUpTaskId) {
-        const taskId = suggestion.targetClickUpTaskId;
-        await this.clickUpService.addComment(
-          taskId,
-          `🔄 **Update via Git-ClickUp Bridge**\n\n${suggestion.proposedDescription}\n\nCommit: [${commit.sha.slice(0, 7)}](${commit.url || '#'})`,
-        );
-
-        await this.prisma.taskSuggestion.update({
-          where: { id: suggestion.id },
-          data: {
-            status: SuggestionStatus.SYNCED,
-            clickupTaskId: taskId,
-          },
-        });
-
-        await this.prisma.syncLog.create({
-          data: {
-            repositoryId: repo.id,
-            suggestionId: suggestion.id,
-            action: 'UPDATE_TASK',
-            clickUpTaskId: taskId,
-            status: 'SUCCESS',
-            durationMs: Date.now() - startTime,
-          },
-        });
       }
+
+      // Record Sync Log
+      await this.prisma.syncLog.create({
+        data: {
+          repositoryId: repoId,
+          suggestionId: suggestion.id,
+          action: 'CREATE_TASK',
+          clickUpTaskId: clickupId,
+          status: 'SUCCESS',
+          durationMs: Date.now() - startTime,
+          details: { taskUrl: clickupUrl, commitSha: commit?.sha },
+        },
+      });
+
+      this.logger.log(`Successfully created ClickUp task ${clickupId} for suggestion ${suggestion.id}`);
     } catch (err: any) {
-      this.logger.error(`Failed to synchronize ClickUp task for suggestion ${suggestion.id}: ${err.message}`);
+      this.logger.error(
+        `Failed to synchronize ClickUp task for suggestion ${suggestion.id}: ${err.message}`,
+      );
       await this.prisma.taskSuggestion.update({
         where: { id: suggestion.id },
         data: { status: SuggestionStatus.FAILED },
       });
       await this.prisma.syncLog.create({
         data: {
-          repositoryId: repo.id,
+          repositoryId: repoId,
           suggestionId: suggestion.id,
           action: suggestion.action,
           status: 'FAILED',

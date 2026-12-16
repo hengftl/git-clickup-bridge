@@ -50,10 +50,16 @@ services:
       DATABASE_URL: "postgresql://gcb_user:gcb_secret_password@postgres:5432/gcb_db?schema=public"
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      CLICKUP_API_TOKEN: ${CLICKUP_API_TOKEN:-pk_282676290_GCSN2I4G8KKJ8SBA0GF6X11IM4N2B731}
+      CLICKUP_API_TOKEN: ${CLICKUP_API_TOKEN:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-gcb_secure_production_master_encryption_key_32chars!}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      API_AUTH_TOKEN: ${API_AUTH_TOKEN:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:4200,http://localhost:5173}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-change_me_to_a_secure_random_32_byte_secret_key!}
 
   frontend:
     build:

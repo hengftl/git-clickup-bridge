@@ -45,6 +45,7 @@ export class ClickUpService {
     const res = await fetch(`${this.baseUrl}${endpoint}`, {
       ...options,
       headers,
+      signal: options.signal ?? AbortSignal.timeout(15_000),
     });
 
     if (!res.ok) {

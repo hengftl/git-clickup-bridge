@@ -62,16 +62,55 @@ let clickUpWorkspaces: any[] = [];
 let clickUpLists: any[] = [];
 let selectedWorkspaceId = '';
 let selectedListId = '';
+let authRequired = false;
+
+const API_TOKEN_STORAGE_KEY = 'gcb_api_token';
+
+function getStoredApiToken(): string {
+  try {
+    return localStorage.getItem(API_TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setStoredApiToken(token: string) {
+  try {
+    if (token) {
+      localStorage.setItem(API_TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(API_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
 
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getStoredApiToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options?.headers as Record<string, string>) || {}),
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
   const res = await fetch(`${API_BASE}${url}`, {
-    headers: { 'Content-Type': 'application/json' },
     ...options,
+    headers,
   });
+
+  if (res.status === 401) {
+    authRequired = true;
+    throw new Error('Unauthorized: please configure your API Auth Token.');
+  }
+
   if (!res.ok) {
     const err = await res.text();
     throw new Error(err);
   }
+  authRequired = false;
   return res.json();
 }
 
@@ -162,6 +201,18 @@ function render() {
 
     <!-- Main Content Area -->
     <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      ${authRequired ? `
+        <div class="mb-6 p-4 bg-amber-950/60 border border-amber-700/60 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="text-xs text-amber-200">
+            <strong class="font-bold">🔒 API Authentication Required:</strong>
+            This backend has <code>API_AUTH_TOKEN</code> enabled. Enter your dashboard token to load data.
+          </div>
+          <div class="flex gap-2">
+            <input id="banner-api-token" type="password" placeholder="Enter API_AUTH_TOKEN" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-brand-500" />
+            <button id="btn-save-banner-token" class="px-3 py-1.5 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-lg">Unlock</button>
+          </div>
+        </div>
+      ` : ''}
       ${renderContent()}
     </main>
 
@@ -263,15 +314,15 @@ function renderDashboard(): string {
               <div class="p-3.5 bg-slate-900/70 border border-slate-800/80 rounded-xl hover:border-slate-700 transition">
                 <div class="flex items-start justify-between">
                   <div class="flex items-center gap-2">
-                    <span class="px-2 py-0.5 bg-slate-800 text-slate-300 rounded font-mono text-[11px]">${c.sha.slice(0, 7)}</span>
-                    <span class="text-xs text-indigo-400 font-semibold">${c.repository?.fullName || 'Repo'}</span>
-                    <span class="text-xs text-slate-500">• branch: ${c.branch}</span>
+                    <span class="px-2 py-0.5 bg-slate-800 text-slate-300 rounded font-mono text-[11px]">${escapeHtml((c.sha || '').slice(0, 7))}</span>
+                    <span class="text-xs text-indigo-400 font-semibold">${escapeHtml(c.repository?.fullName || 'Repo')}</span>
+                    <span class="text-xs text-slate-500">• branch: ${escapeHtml(c.branch || 'unknown')}</span>
                   </div>
                   <span class="text-[11px] text-slate-500">${new Date(c.createdAt).toLocaleTimeString()}</span>
                 </div>
-                <p class="text-sm text-slate-200 mt-2 font-medium">${escapeHtml(c.message.split('\n')[0])}</p>
+                <p class="text-sm text-slate-200 mt-2 font-medium">${escapeHtml((c.message || '').split('\n')[0])}</p>
                 <div class="mt-2 flex items-center justify-between text-xs text-slate-400">
-                  <span>Author: ${c.authorName || 'Dev'}</span>
+                  <span>Author: ${escapeHtml(c.authorName || 'Dev')}</span>
                   <span class="text-[11px] text-slate-500">${c.changedFiles?.length || 0} files</span>
                 </div>
               </div>
@@ -297,12 +348,12 @@ function renderDashboard(): string {
               <div class="p-3.5 bg-slate-900/70 border border-slate-800/80 rounded-xl hover:border-slate-700 transition flex items-start justify-between">
                 <div>
                   <div class="flex items-center gap-2">
-                    <span class="px-2 py-0.5 bg-emerald-950 text-emerald-400 border border-emerald-800/50 rounded font-mono text-[11px]">#${t.clickUpId}</span>
-                    <span class="text-xs text-slate-400">${t.repository?.fullName || 'Repo'}</span>
+                    <span class="px-2 py-0.5 bg-emerald-950 text-emerald-400 border border-emerald-800/50 rounded font-mono text-[11px]">#${escapeHtml(t.clickUpId || '')}</span>
+                    <span class="text-xs text-slate-400">${escapeHtml(t.repository?.fullName || 'Repo')}</span>
                   </div>
                   <h4 class="text-sm font-semibold text-white mt-1.5">${escapeHtml(t.title)}</h4>
                 </div>
-                <a href="${t.url}" target="_blank" class="px-3 py-1 bg-slate-800 hover:bg-brand-600 text-slate-300 hover:text-white rounded-lg text-xs font-semibold transition ml-3 whitespace-nowrap">
+                <a href="${sanitizeExternalUrl(t.url)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1 bg-slate-800 hover:bg-brand-600 text-slate-300 hover:text-white rounded-lg text-xs font-semibold transition ml-3 whitespace-nowrap">
                   Open ↗
                 </a>
               </div>
@@ -378,8 +429,8 @@ function renderRepositories(): string {
             </div>
 
             <div class="mt-4 flex items-center justify-between text-xs">
-              <span class="text-slate-500 text-[11px]">List ID: <code class="text-slate-300">${r.config?.targetListId || 'Not configured'}</code></span>
-              <button data-edit-repo="${r.id}" class="text-xs text-brand-400 hover:text-brand-300 font-semibold">
+              <span class="text-slate-500 text-[11px]">List ID: <code class="text-slate-300">${escapeHtml(r.config?.targetListId || 'Not configured')}</code></span>
+              <button data-edit-repo="${escapeHtml(r.id)}" class="text-xs text-brand-400 hover:text-brand-300 font-semibold">
                 Configure List & Rules &rarr;
               </button>
             </div>
@@ -419,10 +470,10 @@ function renderReview(): string {
             <div class="flex items-start justify-between">
               <div>
                 <div class="flex items-center gap-2">
-                  <span class="px-2 py-0.5 bg-brand-950 border border-brand-800 text-brand-300 rounded font-bold text-[10px]">${s.action}</span>
-                  <span class="px-2 py-0.5 bg-indigo-950 text-indigo-300 rounded text-[10px] font-semibold">${s.analysis?.category || 'Feature'}</span>
+                  <span class="px-2 py-0.5 bg-brand-950 border border-brand-800 text-brand-300 rounded font-bold text-[10px]">${escapeHtml(s.action)}</span>
+                  <span class="px-2 py-0.5 bg-indigo-950 text-indigo-300 rounded text-[10px] font-semibold">${escapeHtml(s.analysis?.category || 'Feature')}</span>
                   <span class="px-2 py-0.5 bg-slate-800 text-slate-300 rounded text-[10px] font-mono">Conf: ${(s.confidenceScore * 100).toFixed(0)}%</span>
-                  <span class="text-xs text-slate-500 font-medium">${s.repository?.fullName || 'Repo'}</span>
+                  <span class="text-xs text-slate-500 font-medium">${escapeHtml(s.repository?.fullName || 'Repo')}</span>
                 </div>
                 <h4 class="text-lg font-bold text-white mt-2">${escapeHtml(s.proposedTitle)}</h4>
               </div>
@@ -463,14 +514,14 @@ function renderReview(): string {
                 <div class="flex items-center gap-2">
                   <span class="px-2 py-0.5 rounded text-[10px] font-bold ${
                     s.status === 'SYNCED' ? 'bg-emerald-950 text-emerald-400' : s.status === 'REJECTED' ? 'bg-rose-950 text-rose-400' : 'bg-slate-800 text-slate-400'
-                  }">${s.status}</span>
+                  }">${escapeHtml(s.status)}</span>
                   <span class="font-semibold text-white">${escapeHtml(s.proposedTitle)}</span>
                 </div>
-                <p class="text-[11px] text-slate-500 mt-1">${s.repository?.fullName || 'Repo'} • Commit: ${s.commit?.sha?.slice(0, 7) || 'N/A'}</p>
+                <p class="text-[11px] text-slate-500 mt-1">${escapeHtml(s.repository?.fullName || 'Repo')} • Commit: ${escapeHtml(s.commit?.sha?.slice(0, 7) || 'N/A')}</p>
               </div>
 
               ${s.clickupTaskUrl ? `
-                <a href="${s.clickupTaskUrl}" target="_blank" class="px-2.5 py-1 bg-slate-900 text-brand-400 hover:text-white rounded border border-slate-800 font-semibold">
+                <a href="${sanitizeExternalUrl(s.clickupTaskUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 bg-slate-900 text-brand-400 hover:text-white rounded border border-slate-800 font-semibold">
                   View ClickUp Task ↗
                 </a>
               ` : ''}
@@ -503,7 +554,7 @@ function renderClickUp(): string {
             <input 
               id="clickup-token-input" 
               type="password" 
-              placeholder="pk_282676290_..." 
+              placeholder="pk_00000000_..." 
               class="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-brand-500"
             />
             <button id="btn-save-token" class="px-5 py-2.5 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
@@ -561,15 +612,15 @@ function renderLogs(): string {
             ${syncLogs.length > 0 ? syncLogs.map(l => `
               <tr class="hover:bg-slate-900/50">
                 <td class="px-4 py-3 text-slate-400 font-mono text-[11px]">${new Date(l.createdAt).toLocaleTimeString()}</td>
-                <td class="px-4 py-3 font-semibold text-slate-300">${l.repository?.fullName || '-'}</td>
-                <td class="px-4 py-3 font-mono text-indigo-400">${l.action}</td>
+                <td class="px-4 py-3 font-semibold text-slate-300">${escapeHtml(l.repository?.fullName || '-')}</td>
+                <td class="px-4 py-3 font-mono text-indigo-400">${escapeHtml(l.action || '-')}</td>
                 <td class="px-4 py-3">
                   <span class="px-2 py-0.5 rounded text-[10px] font-bold ${l.status === 'SUCCESS' ? 'bg-emerald-950 text-emerald-400' : 'bg-rose-950 text-rose-400'}">
-                    ${l.status}
+                    ${escapeHtml(l.status || '-')}
                   </span>
                 </td>
-                <td class="px-4 py-3 font-mono text-slate-300">${l.clickUpTaskId || '-'}</td>
-                <td class="px-4 py-3 text-slate-500">${l.durationMs}ms</td>
+                <td class="px-4 py-3 font-mono text-slate-300">${escapeHtml(l.clickUpTaskId || '-')}</td>
+                <td class="px-4 py-3 text-slate-500">${Number(l.durationMs) || 0}ms</td>
               </tr>
             `).join('') : `
               <tr>
@@ -585,6 +636,21 @@ function renderLogs(): string {
 
 // 6. SETTINGS VIEW
 function renderSettings(): string {
+  const aiProvider = settings?.ai?.provider || 'heuristic-fallback';
+  const providerSubtitle =
+    aiProvider === 'google-gemini'
+      ? 'Google Gemini API (GEMINI_API_KEY)'
+      : aiProvider === 'openai-compatible'
+        ? 'OpenAI-compatible interface (OPENAI_API_KEY)'
+        : 'Deterministic rule-based fallback (no AI key set)';
+
+  const modelEnvHint =
+    aiProvider === 'google-gemini'
+      ? 'Configured via GEMINI_MODEL'
+      : aiProvider === 'openai-compatible'
+        ? 'Configured via OPENAI_MODEL'
+        : 'Built-in deterministic engine';
+
   return `
     <div class="max-w-2xl space-y-6">
       <div>
@@ -598,18 +664,18 @@ function renderSettings(): string {
         <div class="space-y-3 text-xs">
           <div class="flex items-center justify-between p-3 bg-slate-900 rounded-xl">
             <div>
-              <span class="font-semibold text-white block">Provider</span>
-              <span class="text-slate-400 text-[11px]">OpenAI-compatible interface</span>
+              <span class="font-semibold text-white block">Active Provider</span>
+              <span class="text-slate-400 text-[11px]">${escapeHtml(providerSubtitle)}</span>
             </div>
-            <span class="px-2 py-1 bg-brand-950 text-brand-300 rounded font-mono font-bold">${settings?.ai?.provider || 'openai-compatible'}</span>
+            <span class="px-2 py-1 bg-brand-950 text-brand-300 rounded font-mono font-bold">${escapeHtml(aiProvider)}</span>
           </div>
 
           <div class="flex items-center justify-between p-3 bg-slate-900 rounded-xl">
             <div>
               <span class="font-semibold text-white block">Active Model</span>
-              <span class="text-slate-400 text-[11px]">Configured via OPENAI_MODEL</span>
+              <span class="text-slate-400 text-[11px]">${escapeHtml(modelEnvHint)}</span>
             </div>
-            <span class="px-2 py-1 bg-slate-800 text-slate-300 rounded font-mono">${settings?.ai?.model || 'gpt-4o-mini'}</span>
+            <span class="px-2 py-1 bg-slate-800 text-slate-300 rounded font-mono">${escapeHtml(settings?.ai?.model || 'deterministic-rules-v1')}</span>
           </div>
 
           <div class="flex items-center justify-between p-3 bg-slate-900 rounded-xl">
@@ -621,6 +687,35 @@ function renderSettings(): string {
               ${settings?.ai?.hasApiKey ? 'Configured (Active)' : 'Deterministic Fallback Active'}
             </span>
           </div>
+
+          <div class="flex items-center justify-between p-3 bg-slate-900 rounded-xl">
+            <div>
+              <span class="font-semibold text-white block">GitHub Diff Analysis</span>
+              <span class="text-slate-400 text-[11px]">Optional GITHUB_TOKEN for private repo diffs & higher rate limits</span>
+            </div>
+            <span class="px-2 py-1 rounded font-bold ${settings?.github?.diffFetchConfigured ? 'bg-emerald-950 text-emerald-400' : 'bg-slate-800 text-slate-300'}">
+              ${settings?.github?.diffFetchConfigured ? 'Authenticated' : 'Public Repos Only'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <h3 class="text-base font-bold text-white">Dashboard API Authentication</h3>
+        <p class="text-xs text-slate-400 leading-relaxed">
+          If your backend sets <code>API_AUTH_TOKEN</code>, store it locally here to authenticate dashboard requests.
+        </p>
+        <div class="flex gap-2">
+          <input
+            id="settings-api-token"
+            type="password"
+            value="${escapeHtml(getStoredApiToken())}"
+            placeholder="Optional API_AUTH_TOKEN"
+            class="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-brand-500"
+          />
+          <button id="btn-save-api-token" class="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl">
+            Save Token
+          </button>
         </div>
       </div>
 
@@ -640,7 +735,25 @@ function renderSettings(): string {
 // Helpers
 function escapeHtml(str: string): string {
   if (!str) return '';
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeExternalUrl(url?: string): string {
+  if (!url) return '#';
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return escapeHtml(parsed.toString());
+    }
+  } catch {
+    // Invalid URL
+  }
+  return '#';
 }
 
 function setupEvents() {
@@ -657,52 +770,48 @@ function setupEvents() {
     });
   });
 
-  // Quick test webhook button
+  // Quick test webhook button (uses authenticated /api/webhooks/test endpoint)
   const quickTestBtn = document.getElementById('btn-quick-test');
   if (quickTestBtn) {
     quickTestBtn.addEventListener('click', async () => {
       quickTestBtn.innerText = 'Sending...';
       try {
-        const payload = {
-          ref: 'refs/heads/main',
-          repository: {
-            full_name: repositories[0]?.fullName || 'gcb-developer/super-app',
-            name: 'super-app',
-          },
-          commits: [
-            {
-              id: 'c0ffee' + Math.floor(Math.random() * 900000 + 100000),
-              message: 'feat(auth): implement oauth2 refresh token rotation and revocation endpoints',
-              author: { name: 'Sarah Jenkins', email: 'sarah@example.com' },
-              url: 'https://github.com/developer/app/commit/c0ffee',
-              added: ['src/auth/refresh.service.ts'],
-              modified: ['src/auth/auth.controller.ts'],
-              removed: [],
-            },
-          ],
-        };
-
-        await fetch(`${API_BASE}/webhooks/github`, {
+        await fetchJson('/webhooks/test', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-github-delivery': 'del_' + Date.now(),
-            'x-github-event': 'push',
-          },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            repositoryFullName: repositories[0]?.fullName,
+          }),
         });
 
-        alert('Webhook sent! Waiting 2 seconds for AI analysis & task decision...');
-        setTimeout(async () => {
-          await loadDashboard();
-          await loadSuggestions();
-          render();
-        }, 2000);
+        await Promise.all([loadDashboard(), loadSuggestions()]);
+        render();
+        alert('Test webhook processed! Check Recent Activities and Task Review Center.');
       } catch (err: any) {
         alert('Webhook trigger error: ' + err.message);
       } finally {
         quickTestBtn.innerText = '🚀 Trigger Test Webhook';
       }
+    });
+  }
+
+  // Banner API token unlock
+  const bannerTokenBtn = document.getElementById('btn-save-banner-token');
+  if (bannerTokenBtn) {
+    bannerTokenBtn.addEventListener('click', async () => {
+      const input = document.getElementById('banner-api-token') as HTMLInputElement;
+      setStoredApiToken(input?.value.trim() || '');
+      await init();
+    });
+  }
+
+  // Settings API token save
+  const settingsTokenBtn = document.getElementById('btn-save-api-token');
+  if (settingsTokenBtn) {
+    settingsTokenBtn.addEventListener('click', async () => {
+      const input = document.getElementById('settings-api-token') as HTMLInputElement;
+      setStoredApiToken(input?.value.trim() || '');
+      await init();
+      alert('API token updated.');
     });
   }
 
@@ -810,13 +919,13 @@ function setupEvents() {
         });
         const verify = await fetchJson<any>('/clickup/verify');
         if (verify.authenticated) {
-          if (statusMsg) statusMsg.innerHTML = `<span class="text-emerald-400">✓ Connected as <strong>${verify.user?.username}</strong> (${verify.user?.email})</span>`;
+          if (statusMsg) statusMsg.innerHTML = `<span class="text-emerald-400">✓ Connected as <strong>${escapeHtml(verify.user?.username || 'User')}</strong> (${escapeHtml(verify.user?.email || '')})</span>`;
           await loadSettings();
         } else {
           if (statusMsg) statusMsg.innerHTML = `<span class="text-rose-400">✕ Token invalid or unauthorized.</span>`;
         }
       } catch (err: any) {
-        if (statusMsg) statusMsg.innerHTML = `<span class="text-rose-400">✕ Error: ${err.message}</span>`;
+        if (statusMsg) statusMsg.innerHTML = `<span class="text-rose-400">✕ Error: ${escapeHtml(err.message)}</span>`;
       }
     });
   }
@@ -834,13 +943,13 @@ function setupEvents() {
             <div class="p-3 bg-slate-900 border border-slate-800 rounded-xl">
               <div class="flex items-center justify-between">
                 <span class="font-bold text-white">${escapeHtml(w.name)}</span>
-                <span class="text-slate-500 font-mono text-[10px]">Team ID: ${w.id}</span>
+                <span class="text-slate-500 font-mono text-[10px]">Team ID: ${escapeHtml(w.id)}</span>
               </div>
             </div>
           `).join('');
         }
       } catch (err: any) {
-        if (container) container.innerHTML = `<span class="text-rose-400">Failed: ${err.message}</span>`;
+        if (container) container.innerHTML = `<span class="text-rose-400">Failed: ${escapeHtml(err.message)}</span>`;
       }
     });
   }

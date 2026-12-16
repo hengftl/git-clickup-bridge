@@ -1,8 +1,33 @@
-import { Controller, Get, Post, Patch, Param, Body, Query, NotFoundException } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Param,
+  Body,
+  Query,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
 import { SyncDispatcherService } from '../sync/sync-dispatcher.service';
 import { SuggestionStatus } from '@prisma/client';
+import {
+  ApproveSuggestionDto,
+  RejectSuggestionDto,
+  UpdateSuggestionDto,
+} from './dto/review.dto';
+
+const REPO_PUBLIC_SELECT = {
+  id: true,
+  fullName: true,
+  name: true,
+  owner: true,
+  isActive: true,
+  createdAt: true,
+  updatedAt: true,
+};
 
 @ApiTags('Task Review')
 @Controller('review')
@@ -25,7 +50,7 @@ export class ReviewController {
     return this.prisma.taskSuggestion.findMany({
       where,
       include: {
-        repository: true,
+        repository: { select: REPO_PUBLIC_SELECT },
         commit: true,
         analysis: true,
       },
@@ -40,7 +65,7 @@ export class ReviewController {
     const s = await this.prisma.taskSuggestion.findUnique({
       where: { id },
       include: {
-        repository: { include: { config: true } },
+        repository: { select: { ...REPO_PUBLIC_SELECT, config: true } },
         commit: true,
         analysis: true,
         syncLogs: true,
@@ -52,10 +77,10 @@ export class ReviewController {
 
   @ApiOperation({ summary: 'Edit proposed title or description before approval' })
   @Patch('suggestions/:id')
-  async updateSuggestion(
-    @Param('id') id: string,
-    @Body() body: { proposedTitle?: string; proposedDescription?: string; targetClickUpTaskId?: string },
-  ) {
+  async updateSuggestion(@Param('id') id: string, @Body() body: UpdateSuggestionDto) {
+    const existing = await this.prisma.taskSuggestion.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Suggestion not found');
+
     return this.prisma.taskSuggestion.update({
       where: { id },
       data: body,
@@ -64,19 +89,16 @@ export class ReviewController {
 
   @ApiOperation({ summary: 'Approve suggestion and trigger ClickUp sync' })
   @Post('suggestions/:id/approve')
-  async approveSuggestion(
-    @Param('id') id: string,
-    @Body('listId') listId?: string,
-  ) {
+  async approveSuggestion(@Param('id') id: string, @Body() body: ApproveSuggestionDto) {
     const suggestion = await this.prisma.taskSuggestion.findUnique({
       where: { id },
       include: { repository: { include: { config: true } } },
     });
     if (!suggestion) throw new NotFoundException('Suggestion not found');
 
-    const targetListId = listId || suggestion.repository.config?.targetListId;
+    const targetListId = body?.listId || suggestion.repository.config?.targetListId;
     if (!targetListId) {
-      throw new Error('Target ClickUp List ID is required for synchronization.');
+      throw new BadRequestException('Target ClickUp List ID is required for synchronization.');
     }
 
     // Update status to APPROVED
@@ -96,12 +118,15 @@ export class ReviewController {
 
   @ApiOperation({ summary: 'Reject suggestion' })
   @Post('suggestions/:id/reject')
-  async rejectSuggestion(@Param('id') id: string, @Body('reason') reason?: string) {
+  async rejectSuggestion(@Param('id') id: string, @Body() body: RejectSuggestionDto) {
+    const existing = await this.prisma.taskSuggestion.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Suggestion not found');
+
     return this.prisma.taskSuggestion.update({
       where: { id },
       data: {
         status: SuggestionStatus.REJECTED,
-        reviewNotes: reason || 'Rejected by user',
+        reviewNotes: body?.reason || 'Rejected by user',
       },
     });
   }

@@ -7,10 +7,20 @@ import {
   Body,
   Param,
   NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
 import { encryptSecret } from '../../common/security/crypto.util';
+import { CreateRepositoryDto, UpdateRepositoryConfigDto } from './dto/repository.dto';
+
+function sanitizeRepository<T extends { webhookSecret?: string | null }>(repo: T) {
+  const { webhookSecret, ...rest } = repo;
+  return {
+    ...rest,
+    hasWebhookSecret: Boolean(webhookSecret),
+  };
+}
 
 @ApiTags('Repositories')
 @Controller('repositories')
@@ -20,7 +30,7 @@ export class RepositoriesController {
   @ApiOperation({ summary: 'List all registered repositories' })
   @Get()
   async findAll() {
-    return this.prisma.repository.findMany({
+    const repos = await this.prisma.repository.findMany({
       include: {
         config: true,
         _count: {
@@ -33,6 +43,7 @@ export class RepositoriesController {
       },
       orderBy: { createdAt: 'desc' },
     });
+    return repos.map(sanitizeRepository);
   }
 
   @ApiOperation({ summary: 'Get repository details by ID' })
@@ -49,12 +60,19 @@ export class RepositoriesController {
       },
     });
     if (!repo) throw new NotFoundException(`Repository ${id} not found`);
-    return repo;
+    return sanitizeRepository(repo);
   }
 
   @ApiOperation({ summary: 'Register a new GitHub repository' })
   @Post()
-  async create(@Body() body: { fullName: string; webhookSecret?: string; targetListId?: string }) {
+  async create(@Body() body: CreateRepositoryDto) {
+    const existing = await this.prisma.repository.findUnique({
+      where: { fullName: body.fullName },
+    });
+    if (existing) {
+      throw new ConflictException(`Repository "${body.fullName}" is already registered.`);
+    }
+
     const parts = body.fullName.split('/');
     const owner = parts[0] || 'unknown';
     const name = parts[1] || body.fullName;
@@ -79,25 +97,15 @@ export class RepositoriesController {
       include: { config: true },
     });
 
-    return repo;
+    return sanitizeRepository(repo);
   }
 
   @ApiOperation({ summary: 'Update repository integration config' })
   @Patch(':id/config')
-  async updateConfig(
-    @Param('id') id: string,
-    @Body()
-    body: {
-      operatingMode?: 'AUTOMATIC' | 'REVIEW';
-      targetWorkspaceId?: string;
-      targetSpaceId?: string;
-      targetFolderId?: string;
-      targetListId?: string;
-      branchFilters?: string[];
-      autoApproveMinScore?: number;
-      customInstructions?: string;
-    },
-  ) {
+  async updateConfig(@Param('id') id: string, @Body() body: UpdateRepositoryConfigDto) {
+    const repo = await this.prisma.repository.findUnique({ where: { id } });
+    if (!repo) throw new NotFoundException(`Repository ${id} not found`);
+
     return this.prisma.repositoryConfig.upsert({
       where: { repositoryId: id },
       update: body,
@@ -114,15 +122,20 @@ export class RepositoriesController {
     const repo = await this.prisma.repository.findUnique({ where: { id } });
     if (!repo) throw new NotFoundException('Repository not found');
 
-    return this.prisma.repository.update({
+    const updated = await this.prisma.repository.update({
       where: { id },
       data: { isActive: !repo.isActive },
     });
+    return sanitizeRepository(updated);
   }
 
   @ApiOperation({ summary: 'Delete a registered repository' })
   @Delete(':id')
   async remove(@Param('id') id: string) {
-    return this.prisma.repository.delete({ where: { id } });
+    const repo = await this.prisma.repository.findUnique({ where: { id } });
+    if (!repo) throw new NotFoundException('Repository not found');
+
+    const deleted = await this.prisma.repository.delete({ where: { id } });
+    return sanitizeRepository(deleted);
   }
 }

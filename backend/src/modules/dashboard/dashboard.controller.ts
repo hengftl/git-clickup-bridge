@@ -30,7 +30,9 @@ export class DashboardController {
       take: 6,
       orderBy: { createdAt: 'desc' },
       include: {
-        repository: true,
+        repository: {
+          select: { id: true, fullName: true, name: true, owner: true, isActive: true },
+        },
         suggestions: true,
       },
     });
@@ -38,7 +40,11 @@ export class DashboardController {
     const recentTasks = await this.prisma.clickUpTask.findMany({
       take: 6,
       orderBy: { createdAt: 'desc' },
-      include: { repository: true },
+      include: {
+        repository: {
+          select: { id: true, fullName: true, name: true, owner: true, isActive: true },
+        },
+      },
     });
 
     return {

@@ -1,11 +1,15 @@
-import { Controller, Get, Patch, Body } from '@nestjs/common';
+import { Controller, Get } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
+import { AIService } from '../ai/ai.service';
 
 @ApiTags('Settings')
 @Controller('settings')
 export class SettingsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly aiService: AIService,
+  ) {}
 
   @ApiOperation({ summary: 'Get current system configuration settings' })
   @Get()
@@ -15,21 +19,37 @@ export class SettingsController {
       where: { provider: 'clickup' },
     });
 
-    const hasOpenAIKey = Boolean(process.env.OPENAI_API_KEY);
+    const aiInfo = this.aiService.getActiveProviderInfo();
 
     return {
       ai: {
-        provider: 'openai-compatible',
-        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-        hasApiKey: hasOpenAIKey,
-        baseURL: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+        provider: aiInfo.provider,
+        model: aiInfo.model,
+        hasApiKey: aiInfo.hasApiKey,
+        geminiConfigured: aiInfo.geminiConfigured,
+        openaiConfigured: aiInfo.openaiConfigured,
+        baseURL:
+          aiInfo.provider === 'google-gemini'
+            ? 'https://generativelanguage.googleapis.com/v1beta'
+            : process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
       },
       clickup: {
         isConfigured: hasClickUpEnv || Boolean(clickupIntegration?.isActive),
-        source: hasClickUpEnv ? 'environment_variable' : clickupIntegration ? 'database' : 'not_configured',
+        source: hasClickUpEnv
+          ? 'environment_variable'
+          : clickupIntegration
+            ? 'database'
+            : 'not_configured',
+      },
+      github: {
+        diffFetchConfigured: Boolean(process.env.GITHUB_TOKEN?.trim()),
+        globalWebhookSecretConfigured: Boolean(process.env.GITHUB_WEBHOOK_SECRET?.trim()),
+      },
+      security: {
+        apiAuthEnabled: Boolean(process.env.API_AUTH_TOKEN?.trim()),
       },
       system: {
-        appVersion: '1.0.0',
+        appVersion: '1.1.0',
         environment: process.env.NODE_ENV || 'development',
       },
     };

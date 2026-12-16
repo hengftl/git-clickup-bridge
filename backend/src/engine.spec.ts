@@ -1,12 +1,21 @@
-import { encryptSecret, decryptSecret, verifyGithubSignature } from '../src/common/security/crypto.util';
+import {
+  encryptSecret,
+  decryptSecret,
+  verifyGithubSignature,
+  assertEncryptionKeyConfigured,
+  safeCompareStrings,
+} from '../src/common/security/crypto.util';
 import { redactSensitiveData } from '../src/common/security/redact.util';
-import { DecisionEngineService } from '../src/modules/decision/decision-engine.service';
+import {
+  DecisionEngineService,
+  matchesBranchPattern,
+} from '../src/modules/decision/decision-engine.service';
 import { ActionDecision, OperatingMode, SuggestionStatus } from '@prisma/client';
 import { AIAnalysisOutput } from '../src/modules/ai/interfaces/ai-provider.interface';
 
 describe('Security Utilities', () => {
   it('should encrypt and decrypt secrets cleanly with AES-256-GCM', () => {
-    const plainToken = 'pk_282676290_TEST_TOKEN_SECRET_123';
+    const plainToken = 'pk_12345678_FAKE_TEST_TOKEN_SECRET_123';
     const encrypted = encryptSecret(plainToken);
     expect(encrypted).not.toEqual(plainToken);
     expect(encrypted.split(':').length).toBe(3);
@@ -16,9 +25,9 @@ describe('Security Utilities', () => {
   });
 
   it('should redact sensitive API tokens and credentials from code snippets', () => {
-    const rawTokens = 'Token: pk_282676290_GCSN2I4G8KKJ8SBA0GF6X11IM4N2B731 and sk-abcdef1234567890abcdef1234567890';
+    const rawTokens = 'Token: pk_12345678_FAKE0000000000000000000000000000 and sk-abcdef1234567890abcdef1234567890';
     const sanitized = redactSensitiveData(rawTokens);
-    expect(sanitized).not.toContain('pk_282676290_GCSN2I4G8KKJ8SBA0GF6X11IM4N2B731');
+    expect(sanitized).not.toContain('pk_12345678_FAKE0000000000000000000000000000');
     expect(sanitized).not.toContain('sk-abcdef1234567890abcdef1234567890');
     expect(sanitized).toContain('[REDACTED_CLICKUP_TOKEN]');
     expect(sanitized).toContain('[REDACTED_OPENAI_KEY]');
@@ -33,6 +42,29 @@ describe('Security Utilities', () => {
 
     expect(verifyGithubSignature(payload, validSig, secret)).toBe(true);
     expect(verifyGithubSignature(payload, 'sha256=invalid', secret)).toBe(false);
+  });
+
+  it('should enforce ENCRYPTION_KEY in production mode', () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevKey = process.env.ENCRYPTION_KEY;
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.ENCRYPTION_KEY;
+      expect(() => assertEncryptionKeyConfigured()).toThrow(/ENCRYPTION_KEY/);
+
+      process.env.ENCRYPTION_KEY = 'a_strong_32_byte_secret_key_for_prod';
+      expect(() => assertEncryptionKeyConfigured()).not.toThrow();
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      if (prevKey === undefined) delete process.env.ENCRYPTION_KEY;
+      else process.env.ENCRYPTION_KEY = prevKey;
+    }
+  });
+
+  it('should compare strings safely in constant time', () => {
+    expect(safeCompareStrings('secret-token-123', 'secret-token-123')).toBe(true);
+    expect(safeCompareStrings('secret-token-123', 'secret-token-124')).toBe(false);
+    expect(safeCompareStrings('short', 'much-longer')).toBe(false);
   });
 });
 
@@ -98,5 +130,14 @@ describe('Intelligent Decision Engine', () => {
     const res = engine.evaluate(baseAiOutput, config, 'feat/experimental');
     expect(res.action).toBe(ActionDecision.IGNORE);
     expect(res.status).toBe(SuggestionStatus.REJECTED);
+  });
+
+  it('should match branch filters exactly or by glob without false substring matches', () => {
+    expect(matchesBranchPattern('main', 'main')).toBe(true);
+    expect(matchesBranchPattern('fix/maintain-deps', 'main')).toBe(false);
+    expect(matchesBranchPattern('domain-refactor', 'main')).toBe(false);
+    expect(matchesBranchPattern('release/1.2', 'release/*')).toBe(true);
+    expect(matchesBranchPattern('release/1.2/hotfix', 'release/*')).toBe(false);
+    expect(matchesBranchPattern('feat/auth/oauth', 'feat/**')).toBe(true);
   });
 });

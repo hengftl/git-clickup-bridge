@@ -2,6 +2,20 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
 
+const REPO_PUBLIC_SELECT = {
+  id: true,
+  fullName: true,
+  name: true,
+  owner: true,
+  isActive: true,
+};
+
+function parseLimit(raw: string | number | undefined, fallback = 50): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(200, Math.floor(n));
+}
+
 @ApiTags('Logs')
 @Controller('logs')
 export class LogsController {
@@ -9,12 +23,12 @@ export class LogsController {
 
   @ApiOperation({ summary: 'Get synchronization logs' })
   @Get('sync')
-  async getSyncLogs(@Query('limit') limit = 50) {
+  async getSyncLogs(@Query('limit') limit?: string) {
     return this.prisma.syncLog.findMany({
-      take: Number(limit),
+      take: parseLimit(limit),
       orderBy: { createdAt: 'desc' },
       include: {
-        repository: true,
+        repository: { select: REPO_PUBLIC_SELECT },
         suggestion: true,
       },
     });
@@ -22,24 +36,31 @@ export class LogsController {
 
   @ApiOperation({ summary: 'Get webhook ingestion event logs' })
   @Get('webhooks')
-  async getWebhookLogs(@Query('limit') limit = 50) {
+  async getWebhookLogs(@Query('limit') limit?: string) {
     return this.prisma.webhookEvent.findMany({
-      take: Number(limit),
+      take: parseLimit(limit),
       orderBy: { createdAt: 'desc' },
       include: {
-        repository: true,
+        repository: { select: REPO_PUBLIC_SELECT },
       },
     });
   }
 
   @ApiOperation({ summary: 'Get audit logs' })
   @Get('audit')
-  async getAuditLogs(@Query('limit') limit = 50) {
+  async getAuditLogs(@Query('limit') limit?: string) {
     return this.prisma.auditLog.findMany({
-      take: Number(limit),
+      take: parseLimit(limit),
       orderBy: { createdAt: 'desc' },
       include: {
-        user: true,
+        user: {
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            role: true,
+          },
+        },
       },
     });
   }

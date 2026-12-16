@@ -5,31 +5,29 @@ import { redactSensitiveData } from '../../../common/security/redact.util';
 @Injectable()
 export class GeminiProvider implements IAIProvider {
   private readonly logger = new Logger(GeminiProvider.name);
-  private apiKey: string = '';
-  private model: string = 'gemini-2.5-flash';
 
   constructor() {
-    this.initClient();
-  }
-
-  private initClient() {
-    this.apiKey = process.env.GEMINI_API_KEY || '';
-    this.model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-
-    if (this.apiKey) {
-      this.logger.log(`Initialized Gemini Provider with model: ${this.model}`);
+    if (process.env.GEMINI_API_KEY) {
+      this.logger.log(`Initialized Gemini Provider with model: ${this.getModel()}`);
     } else {
       this.logger.warn('GEMINI_API_KEY not configured in environment. AI engine will check OpenAI or heuristic fallback.');
     }
   }
 
-  async analyzeCommit(input: AIAnalysisInput): Promise<AIAnalysisOutput> {
-    const sanitizedDiff = input.rawDiff ? redactSensitiveData(input.rawDiff).slice(0, 8000) : '';
-    const sanitizedMsg = redactSensitiveData(input.commitMessage);
+  getModel(): string {
+    return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  }
 
-    if (!this.apiKey) {
+  async analyzeCommit(input: AIAnalysisInput): Promise<AIAnalysisOutput> {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    const model = this.getModel();
+
+    if (!apiKey) {
       throw new Error('GEMINI_API_KEY is not set');
     }
+
+    const sanitizedDiff = input.rawDiff ? redactSensitiveData(input.rawDiff).slice(0, 8000) : '';
+    const sanitizedMsg = redactSensitiveData(input.commitMessage);
 
     const systemInstruction = `You are a Principal Software Architect and Project Manager AI for "Git-ClickUp Bridge" (GCB).
 Your job is to analyze Git code commits and Pull Requests, understand the true development intent, and produce structured ClickUp task specifications.
@@ -45,8 +43,6 @@ CRITICAL RULES:
 4. Output MUST BE valid JSON adhering to the required schema.`;
 
     const promptText = `
-${systemInstruction}
-
 Commit SHA: ${input.commitSha}
 Branch: ${input.branchName}
 Author: ${input.authorName || 'Unknown'}
@@ -81,10 +77,13 @@ Respond in strictly valid JSON with this exact schema:
 }
 `;
 
-    // Direct Gemini REST API call (v1beta) - no heavy SDK required
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent?key=${this.apiKey}`;
+    // Pass API key in header rather than URL query string to avoid leaking in proxy/access logs
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
     const requestBody = {
+      system_instruction: {
+        parts: [{ text: systemInstruction }],
+      },
       contents: [
         {
           role: 'user',
@@ -99,8 +98,12 @@ Respond in strictly valid JSON with this exact schema:
 
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
       body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(30_000),
     });
 
     if (!res.ok) {
@@ -110,16 +113,22 @@ Respond in strictly valid JSON with this exact schema:
     }
 
     const data: any = await res.json();
-    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    const rawText: string | undefined = data.candidates?.[0]?.content?.parts?.[0]?.text;
 
     if (!rawText) {
       throw new Error('Gemini API returned an empty completion');
     }
 
-    const parsed = JSON.parse(rawText) as AIAnalysisOutput;
+    const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const parsed = JSON.parse(cleaned) as AIAnalysisOutput;
     return {
       ...parsed,
-      confidenceScore: Math.min(1, Math.max(0, parsed.confidenceScore || 0.85)),
+      affectedModules: Array.isArray(parsed.affectedModules) ? parsed.affectedModules : [],
+      targetExistingTaskId:
+        parsed.targetExistingTaskId && parsed.targetExistingTaskId !== 'null'
+          ? parsed.targetExistingTaskId
+          : undefined,
+      confidenceScore: Math.min(1, Math.max(0, Number(parsed.confidenceScore) || 0.85)),
     };
   }
 }

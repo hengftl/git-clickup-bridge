@@ -12,6 +12,29 @@ export interface DecisionResult {
   confidenceScore: number;
 }
 
+/**
+ * Matches a branch name against an exact name or glob pattern (supporting `*` and `**`).
+ * Examples:
+ *  - "main" matches ONLY "main" (not "fix/maintain-deps")
+ *  - "release/*" matches "release/1.2"
+ *  - "feat/**" matches "feat/auth/oauth"
+ */
+export function matchesBranchPattern(branchName: string, pattern: string): boolean {
+  const normalizedBranch = branchName.trim();
+  const normalizedPattern = pattern.trim();
+  if (!normalizedPattern) return false;
+  if (normalizedPattern === normalizedBranch) return true;
+
+  if (!normalizedPattern.includes('*')) {
+    return false;
+  }
+
+  // Escape regex metacharacters except `*`, then translate `**` -> `.*` and `*` -> `[^/]*`
+  const escaped = normalizedPattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  const regexStr = '^' + escaped.replace(/\*\*/g, '___DOUBLE_STAR___').replace(/\*/g, '[^/]*').replace(/___DOUBLE_STAR___/g, '.*') + '$';
+  return new RegExp(regexStr).test(normalizedBranch);
+}
+
 @Injectable()
 export class DecisionEngineService {
   private readonly logger = new Logger(DecisionEngineService.name);
@@ -26,8 +49,11 @@ export class DecisionEngineService {
     const operatingMode = config?.operatingMode ?? OperatingMode.AUTOMATIC;
     const branchFilters = config?.branchFilters ?? ['main', 'master', 'develop'];
 
-    // 1. Branch check: if configured branch filters exist, check if current branch is monitored
-    const isBranchMonitored = branchFilters.length === 0 || branchFilters.some(b => branchName.includes(b));
+    // 1. Branch check: exact or glob pattern matching
+    const isBranchMonitored =
+      branchFilters.length === 0 ||
+      branchFilters.some((pattern) => matchesBranchPattern(branchName, pattern));
+
     if (!isBranchMonitored) {
       return {
         action: ActionDecision.IGNORE,
@@ -40,7 +66,7 @@ export class DecisionEngineService {
     }
 
     // 2. Action mapping from AI output
-    let action = ActionDecision[aiOutput.recommendedAction] || ActionDecision.CREATE_TASK;
+    const action = ActionDecision[aiOutput.recommendedAction] || ActionDecision.CREATE_TASK;
 
     // 3. Status determination: Review mode vs Automatic mode
     let status: SuggestionStatus = SuggestionStatus.PENDING_REVIEW;
@@ -61,6 +87,11 @@ export class DecisionEngineService {
       reason = `Auto-approved in AUTOMATIC mode with high confidence (${confidence.toFixed(2)} >= ${minThreshold.toFixed(2)}).`;
     }
 
+    const normalizedTargetId =
+      aiOutput.targetExistingTaskId && aiOutput.targetExistingTaskId !== 'null'
+        ? aiOutput.targetExistingTaskId
+        : undefined;
+
     this.logger.log(`Decision made: Action=${action}, Status=${status}, Reason=${reason}`);
 
     return {
@@ -69,12 +100,13 @@ export class DecisionEngineService {
       decisionReason: reason,
       proposedTitle: aiOutput.taskTitle,
       proposedDescription: this.formatTaskDescription(aiOutput),
-      targetClickUpTaskId: aiOutput.targetExistingTaskId,
+      targetClickUpTaskId: normalizedTargetId,
       confidenceScore: confidence,
     };
   }
 
   private formatTaskDescription(ai: AIAnalysisOutput): string {
+    const modules = Array.isArray(ai.affectedModules) ? ai.affectedModules : [];
     return `## 🎯 Development Objective
 ${ai.developmentObjective}
 
@@ -85,7 +117,7 @@ ${ai.implementationSummary}
 ${ai.technicalDetails}
 
 ## 📦 Affected Modules
-${ai.affectedModules.map(m => `- \`${m}\``).join('\n') || '- Global'}
+${modules.map((m) => `- \`${m}\``).join('\n') || '- Global'}
 
 ---
 *Generated automatically by **Git-ClickUp Bridge** (Confidence: ${(ai.confidenceScore * 100).toFixed(0)}%, Category: **${ai.category}**)*`;

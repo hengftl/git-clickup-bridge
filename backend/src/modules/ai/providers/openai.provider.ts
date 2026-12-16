@@ -14,7 +14,7 @@ export class OpenAIProvider implements IAIProvider {
   }
 
   private initClient() {
-    const apiKey = process.env.OPENAI_API_KEY;
+    const apiKey = process.env.OPENAI_API_KEY?.trim();
     const baseURL = process.env.OPENAI_BASE_URL || undefined;
     this.model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 
@@ -22,20 +22,30 @@ export class OpenAIProvider implements IAIProvider {
       this.openai = new OpenAI({
         apiKey,
         baseURL,
+        timeout: 30_000,
       });
       this.logger.log(`Initialized OpenAI Provider with model: ${this.model}`);
     } else {
-      this.logger.warn('OPENAI_API_KEY not configured. Falling back to deterministic rule-based AI engine.');
+      this.logger.warn('OPENAI_API_KEY not configured.');
     }
   }
 
+  getModel(): string {
+    return process.env.OPENAI_MODEL || this.model;
+  }
+
   async analyzeCommit(input: AIAnalysisInput): Promise<AIAnalysisOutput> {
+    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    if (!apiKey) {
+      throw new Error('OPENAI_API_KEY is not set');
+    }
+
+    if (!this.openai) {
+      this.initClient();
+    }
+
     const sanitizedDiff = input.rawDiff ? redactSensitiveData(input.rawDiff).slice(0, 8000) : '';
     const sanitizedMsg = redactSensitiveData(input.commitMessage);
-
-    if (!this.openai || !process.env.OPENAI_API_KEY) {
-      return this.heuristicFallback(input, sanitizedMsg);
-    }
 
     const systemPrompt = `You are a Principal Software Architect and Project Manager AI for "Git-ClickUp Bridge" (GCB).
 Your job is to analyze Git code commits and Pull Requests, understand the true development intent, and produce structured ClickUp task specifications.
@@ -87,99 +97,30 @@ Respond in strictly valid JSON with this exact structure:
 }
 `;
 
-    try {
-      const response = await this.openai.chat.completions.create({
-        model: this.model,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        temperature: 0.2,
-        response_format: { type: 'json_object' },
-      });
+    const response = await this.openai!.chat.completions.create({
+      model: this.getModel(),
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature: 0.2,
+      response_format: { type: 'json_object' },
+    });
 
-      const content = response.choices[0]?.message?.content;
-      if (!content) {
-        throw new Error('Empty AI response from provider');
-      }
-
-      const parsed = JSON.parse(content) as AIAnalysisOutput;
-      return {
-        ...parsed,
-        confidenceScore: Math.min(1, Math.max(0, parsed.confidenceScore || 0.75)),
-      };
-    } catch (err: any) {
-      this.logger.error(`OpenAI analysis error: ${err.message}. Using heuristic fallback.`);
-      return this.heuristicFallback(input, sanitizedMsg);
-    }
-  }
-
-  /**
-   * Deterministic, production-ready fallback when API key is missing or external AI service is unreachable.
-   */
-  private heuristicFallback(input: AIAnalysisInput, cleanMsg: string): AIAnalysisOutput {
-    const msg = cleanMsg.toLowerCase();
-    const files = input.changedFiles || [];
-
-    // Category detection
-    let category: AIAnalysisOutput['category'] = 'Feature';
-    let priority: AIAnalysisOutput['suggestedPriority'] = 'NORMAL';
-    let action: AIAnalysisOutput['recommendedAction'] = 'CREATE_TASK';
-
-    if (msg.includes('fix') || msg.includes('bug') || msg.includes('patch') || msg.includes('issue')) {
-      category = 'Bug Fix';
-      priority = 'HIGH';
-    } else if (msg.includes('refactor') || msg.includes('clean') || msg.includes('reorganize')) {
-      category = 'Refactoring';
-      priority = 'LOW';
-    } else if (msg.includes('doc') || msg.includes('readme') || files.every(f => f.endsWith('.md'))) {
-      category = 'Documentation';
-      priority = 'LOW';
-    } else if (msg.includes('chore') || msg.includes('bump') || msg.includes('deps') || files.every(f => f.endsWith('.lock') || f.endsWith('package-lock.json'))) {
-      category = 'Maintenance';
-      priority = 'LOW';
+    const content = response.choices[0]?.message?.content;
+    if (!content) {
+      throw new Error('Empty AI response from OpenAI provider');
     }
 
-    // Action decision heuristics
-    const isTiny = (input.additions || 0) + (input.deletions || 0) < 5 && files.length <= 1;
-    const isLockfileOnly = files.length === 1 && (files[0].includes('lock') || files[0].includes('.git'));
-    
-    if (isLockfileOnly) {
-      action = 'IGNORE';
-    } else if (isTiny && category === 'Documentation') {
-      action = 'ADD_ACTIVITY';
-    }
-
-    // Check if matching an existing task
-    let targetExistingTaskId: string | undefined;
-    if (input.existingTasks && input.existingTasks.length > 0) {
-      for (const t of input.existingTasks) {
-        if (msg.includes(t.title.toLowerCase()) || (t.id && msg.includes(t.id.toLowerCase()))) {
-          action = 'UPDATE_TASK';
-          targetExistingTaskId = t.id;
-          break;
-        }
-      }
-    }
-
-    const titleWords = cleanMsg.split('\n')[0].replace(/^(feat|fix|chore|docs|refactor|test)(\(.*\))?:\s*/i, '').trim();
-    const taskTitle = titleWords.length > 5 ? titleWords.charAt(0).toUpperCase() + titleWords.slice(1) : `Implement: ${cleanMsg.slice(0, 40)}`;
-
-    const modules = Array.from(new Set(files.map(f => f.split('/')[0] || f.split('\\')[0]))).filter(Boolean);
-
+    const parsed = JSON.parse(content) as AIAnalysisOutput;
     return {
-      taskTitle: taskTitle.slice(0, 100),
-      taskDescription: `### Context\nThis task was automatically synthesized by Git-ClickUp Bridge for commit \`${input.commitSha.slice(0, 7)}\` on branch \`${input.branchName}\`.\n\n### Commit Summary\n> ${cleanMsg}\n\n### Changed Modules\n${modules.map(m => `- \`${m}\``).join('\n') || '- Global'}`,
-      developmentObjective: `Address and implement changes designated in commit ${input.commitSha.slice(0, 7)}: "${titleWords}".`,
-      implementationSummary: `- Modified ${files.length} file(s) across branch ${input.branchName}.\n- Added ${input.additions || 0} line(s) and deleted ${input.deletions || 0} line(s).\n- Category assessed as ${category}.`,
-      technicalDetails: `Touched entities:\n${files.slice(0, 10).map(f => `  * ${f}`).join('\n')}`,
-      affectedModules: modules.slice(0, 6),
-      category,
-      suggestedPriority: priority,
-      confidenceScore: 0.88,
-      reasoning: `Categorized as ${category} with recommended action ${action} based on commit message semantic analysis and file change distribution.`,
-      recommendedAction: action,
-      targetExistingTaskId,
+      ...parsed,
+      affectedModules: Array.isArray(parsed.affectedModules) ? parsed.affectedModules : [],
+      targetExistingTaskId:
+        parsed.targetExistingTaskId && parsed.targetExistingTaskId !== 'null'
+          ? parsed.targetExistingTaskId
+          : undefined,
+      confidenceScore: Math.min(1, Math.max(0, Number(parsed.confidenceScore) || 0.75)),
     };
   }
 }
