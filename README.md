@@ -27,7 +27,7 @@ Developers focus on coding without spending time manually logging tasks, while e
    - [OpenAI API Key (Optional)](#2-openai-api-key-optional)
 6. [Configuring GitHub Webhooks](#-configuring-github-webhooks)
 7. [Operating Modes: Automatic vs. Review](#-operating-modes-automatic-vs-review)
-8. [Production Deployment Guide](#-production-deployment-guide)
+8. [Free Hosting ($0/mo) & Production Deployment](#-free-hosting-0mo--production-deployment)
 9. [Architecture Overview](#-architecture-overview)
 10. [Contributing & License](#-contributing--license)
 
@@ -178,21 +178,30 @@ You can switch modes anytime from the **📦 Repositories** dashboard.
 
 ---
 
-## ☁️ Production Deployment Guide
+## ☁️ Free Hosting ($0/mo) & Production Deployment
 
-### Deploying on a VPS / Cloud (Render, Railway, Fly.io, DigitalOcean)
+GCB is designed to be self-hosted at **$0 cost**. Because webhooks are processed in-process (`setImmediate`), **you do not need Redis** to deploy—only PostgreSQL, the NestJS backend, and the Vite static frontend.
 
-1. **Deploy with Docker Compose**:
-   ```bash
-   git clone <your-fork>
-   cd git-clickup-bridge
-   cp .env.example .env
-   # Add your production domain and credentials
-   docker compose up -d --build
-   ```
-2. **Deploy Frontend to Vercel (Optional)**:
-   - Connect the `frontend/` folder to Vercel.
-   - Set the rewrite proxy in `frontend/vite.config.ts` or `vercel.json` pointing to your backend URL.
+> ⚠️ **Important:** Do **not** deploy the backend to pure serverless functions (e.g., Vercel Functions / AWS Lambda). Background webhook processing runs after returning HTTP `200 OK`, and serverless runtimes freeze immediately after responding.
+
+### Recommended $0/Month Hosting Options
+
+| Option | Stack | Credit Card Needed? | Best For |
+| :--- | :--- | :--- | :--- |
+| **1. Free Cloud Stack (Easiest)** | **Neon** (PostgreSQL) + **Render** (Backend) + **Vercel** (Frontend) + **cron-job.org** (keep-alive) | No | Fastest setup for trying out or personal repos |
+| **2. Free Always-On VPS** | **Oracle Cloud Always Free** ARM VM + **DuckDNS** + Docker & Caddy HTTPS | Verification only ($0 billed) | Zero cold starts, always-on production performance |
+| **3. Self-Hosted at Home** | Your PC / Raspberry Pi + Docker + **Cloudflare Tunnel (`cloudflared`)** | No | Full local control with free HTTPS ingress |
+
+#### Quick Start: Option 1 ($0 Cloud Stack)
+1. **Database:** Create a free PostgreSQL database on [Neon](https://neon.tech) and copy the `DATABASE_URL`.
+2. **Backend:** Deploy `backend/` to [Render](https://render.com) (Free Web Service):
+   - **Build:** `npm ci && npx prisma generate && npm run build`
+   - **Start:** `npx prisma db push && node dist/main`
+   - Add a free 10-minute `GET` ping to `https://<your-backend>.onrender.com/api/docs` via [cron-job.org](https://cron-job.org) so Render stays awake and GitHub webhooks never time out.
+3. **Frontend:** Deploy `frontend/` to [Vercel](https://vercel.com) with a `frontend/vercel.json` rewrite proxying `/api/:path*` to your Render URL.
+4. **AI (Free):** Use a free [Google Gemini API key](https://aistudio.google.com/app/apikey), or leave AI keys empty to run the built-in offline heuristic engine at $0.
+
+📖 **See the full step-by-step guide (including `vercel.json`, Docker + Caddy HTTPS VPS setup, and security checklist) in [DEPLOYMENT.md](./DEPLOYMENT.md).**
 
 ---
 

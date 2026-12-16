@@ -1,0 +1,259 @@
+# Deployment & Free Hosting Guide
+
+This guide covers how to deploy **Git-ClickUp Bridge (GCB)** at **$0/month** for personal and open-source use, as well as how to run a hardened production VPS setup.
+
+---
+
+## Before You Deploy: 2 Important Technical Notes
+
+1. **Redis is NOT required to run GCB right now.**
+   Although Redis is included in `docker-compose.yml` for future queue scaling, the backend currently processes webhooks asynchronously in-process (`setImmediate`). You only need **3 components**:
+   - **Frontend** (static Vite build)
+   - **Backend** (persistent Node.js server)
+   - **PostgreSQL** (database)
+   - **AI** (optional — Google Gemini has a free tier, or leave keys blank to use the built-in offline heuristic engine at $0)
+
+2. **Do NOT deploy the backend to pure serverless functions** (e.g., Vercel Functions, AWS Lambda, Cloudflare Workers).
+   The webhook endpoint (`POST /api/webhooks/github`) returns HTTP `200 OK` immediately and executes AI analysis + ClickUp sync in the background via `setImmediate()`. Serverless runtimes freeze the execution context right after returning the HTTP response, which terminates background syncs. Always host the backend on a **persistent Node.js process or container**.
+
+---
+
+## Option 1: $0/Month Cloud Stack (Recommended — No Credit Card)
+
+Ideal for trying out GCB or running it for personal/open-source repositories completely free.
+
+| Component | Provider | Free Tier Details |
+| :--- | :--- | :--- |
+| **PostgreSQL** | [Neon](https://neon.tech) | 0.5 GB storage, auto-wakes on query, never expires |
+| **Backend (NestJS)** | [Render](https://render.com) | 750 hrs/mo Free Web Service (Node.js or Docker) |
+| **Frontend (Vite)** | [Vercel](https://vercel.com) or [Cloudflare Pages](https://pages.cloudflare.com) | Unlimited static hosting with free HTTPS |
+| **Keep-Alive Monitor** | [cron-job.org](https://cron-job.org) or [UptimeRobot](https://uptimerobot.com) | Prevents Render sleep timeouts for GitHub webhooks |
+| **AI Provider** | [Google AI Studio (Gemini)](https://aistudio.google.com/app/apikey) or Built-in Engine | Free tier (or $0 offline heuristic engine) |
+
+### Step 1: Provision PostgreSQL on Neon
+1. Sign up at [neon.tech](https://neon.tech) and create a new project.
+2. Copy your PostgreSQL connection string (`postgresql://user:password@ep-...neon.tech/neondb?sslmode=require`).
+
+### Step 2: Deploy the Backend on Render
+1. Go to [render.com](https://render.com) &rarr; **New +** &rarr; **Web Service** and connect your forked repository.
+2. Configure the service:
+   - **Root Directory:** `backend`
+   - **Runtime:** `Node`
+   - **Build Command:** `npm ci && npx prisma generate && npm run build`
+   - **Start Command:** `npx prisma db push && node dist/main`
+   - **Instance Type:** `Free`
+3. Add the following **Environment Variables**:
+   ```env
+   NODE_ENV=production
+   DATABASE_URL=postgresql://... # From Neon
+   CLICKUP_API_TOKEN=pk_your_clickup_token
+   GEMINI_API_KEY= # Optional: free key from Google AI Studio, or leave blank
+   GEMINI_MODEL=gemini-1.5-flash
+   ENCRYPTION_KEY=replace_with_a_random_32_character_string
+   GITHUB_WEBHOOK_SECRET=replace_with_a_strong_webhook_secret
+   ```
+4. Deploy and copy your Render URL (e.g., `https://gcb-backend.onrender.com`).
+
+### Step 3: Prevent GitHub Webhook Timeouts (Free Keep-Alive)
+Render's free web services sleep after 15 minutes of inactivity and take ~30–50 seconds to cold-start. Because **GitHub webhooks time out after 10 seconds**, keep the service warm for free:
+
+1. Create a free job on [cron-job.org](https://cron-job.org) or [UptimeRobot](https://uptimerobot.com).
+2. Set it to send a `GET` request every **10 minutes** to:
+   ```
+   https://<your-backend>.onrender.com/api/docs
+   ```
+   *(Pinging `/api/docs` keeps the Node server awake without consuming Neon database compute hours.)*
+
+### Step 4: Deploy the Frontend on Vercel
+The frontend calls `/api` by default. Add a `frontend/vercel.json` file to proxy `/api/*` requests to your Render backend:
+
+```json
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://<your-backend>.onrender.com/api/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
+```
+
+1. Import your repo on [vercel.com](https://vercel.com).
+2. Set **Root Directory** to `frontend`.
+3. Click **Deploy**.
+
+### Step 5: Connect GitHub Webhook
+1. Open your GitHub repository &rarr; **Settings** &rarr; **Webhooks** &rarr; **Add webhook**.
+2. **Payload URL:** `https://<your-backend>.onrender.com/api/webhooks/github`
+3. **Content type:** `application/json`
+4. **Secret:** Same value as `GITHUB_WEBHOOK_SECRET`.
+5. **Events:** Select **Pushes** and **Pull requests**.
+
+---
+
+## Option 2: $0/Month Always-On VPS (Oracle Cloud Always Free)
+
+If you want zero sleep limits, zero cold starts, and full Docker control at **$0/month** *(requires a credit/debit card for identity verification only; Always Free resources are never billed)*:
+
+1. Create an **Oracle Cloud Infrastructure (OCI) Always Free** account.
+2. Launch an **Ampere A1 ARM VM** (Always Free allows up to 4 OCPUs, 24 GB RAM, 200 GB storage).
+3. Open ports `80` and `443` in both the OCI Security List and the VM firewall (`ufw` / `iptables`).
+4. If you don't own a domain, register a free subdomain at [DuckDNS](https://www.duckdns.org) (e.g., `my-gcb.duckdns.org`) and point it to your VM's public IP.
+5. Follow the [Docker + Caddy Production VPS Setup](#option-4-production-vps-docker-compose--caddy-https) below.
+
+---
+
+## Option 3: $0/Month Self-Hosted (Home PC / Old Laptop / Raspberry Pi)
+
+If you have an always-on machine at home or in the office:
+
+1. Start GCB locally with Docker:
+   ```bash
+   cp .env.example .env
+   # Edit .env with your credentials
+   docker compose up -d --build
+   ```
+2. Expose your backend securely over HTTPS without port-forwarding or a static IP using [Cloudflare Tunnel (`cloudflared`)](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/):
+   ```bash
+   # Quick temporary tunnel for testing:
+   cloudflared tunnel --url http://localhost:3000
+   ```
+   For a permanent URL, create a free named Cloudflare Tunnel pointing to `http://localhost:3000` (or `http://localhost:4200` if routing through Nginx).
+
+---
+
+## Option 4: Production VPS (Docker Compose + Caddy HTTPS)
+
+For any Linux VPS (Oracle Always Free, Hetzner, DigitalOcean, Linode, AWS Lightsail), run the entire stack behind **Caddy** for automatic Let's Encrypt SSL certificates and an internal Docker network so PostgreSQL is never exposed to the public internet.
+
+### 1. Add Nginx Reverse Proxy Config (`frontend/nginx.conf`)
+Ensures SPA client-side routing works and proxies `/api/` to the NestJS backend container while preserving raw request bodies for GitHub HMAC verification:
+
+```nginx
+server {
+    listen 80;
+    server_name localhost;
+
+    location / {
+        root /usr/share/nginx/html;
+        index index.html index.htm;
+        try_files $uri $uri/ /index.html;
+    }
+
+    location /api/ {
+        proxy_pass http://backend:3000/api/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        client_max_body_size 25M;
+    }
+}
+```
+
+Include `COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf` inside `Dockerfile.frontend`'s runner stage.
+
+### 2. Create `Caddyfile`
+```caddyfile
+your-domain.com {
+    reverse_proxy frontend:80
+}
+```
+
+### 3. Create `docker-compose.prod.yml`
+```yaml
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: gcb-caddy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: gcb-frontend
+    restart: always
+    depends_on:
+      - backend
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../Dockerfile.backend
+    container_name: gcb-backend
+    restart: always
+    command: sh -c "npx prisma db push && node dist/main"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: gcb-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-gcb_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-gcb_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gcb_admin} -d ${POSTGRES_DB:-gcb_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
+```
+
+### 4. Generate Secrets & Launch
+```bash
+# Generate a 32-character encryption key and database password
+openssl rand -base64 32
+openssl rand -hex 16
+
+# Configure firewall
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+
+# Start all services
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+---
+
+## Security Checklist Before Going Live
+
+- [ ] Never commit real `.env` files, API tokens, or webhook secrets to Git.
+- [ ] Replace default `ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, and `GITHUB_WEBHOOK_SECRET` values with randomly generated secrets.
+- [ ] Always configure a **GitHub Webhook Secret** so GCB verifies `X-Hub-Signature-256` HMAC headers on every incoming webhook.
+- [ ] Restrict PostgreSQL to an internal network (do not publish port `5432` on `0.0.0.0` in production).
