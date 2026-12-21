@@ -1,5 +1,9 @@
 import { SuggestionStatus } from '@prisma/client';
-import { WebhooksService, extractPullRequestNumber } from './webhooks.service';
+import {
+  WebhooksService,
+  WEBHOOK_RETRY_DELAYS_MINUTES,
+  extractPullRequestNumber,
+} from './webhooks.service';
 
 describe('WebhooksService event handling', () => {
   const repo = {
@@ -161,6 +165,60 @@ describe('WebhooksService event handling', () => {
         repo,
       );
       expect(syncDispatcher.processCommit).toHaveBeenCalledWith('c-old', { filterBranch: 'main' });
+    });
+  });
+
+  describe('automatic retries', () => {
+    const failingRecord = (attempts: number) => ({
+      id: 'evt-1',
+      event: 'push',
+      processed: false,
+      repositoryId: 'repo-1',
+      attempts,
+      payload: { ref: 'refs/heads/main', commits: [{ id: 'aaa1111', message: 'feat: x' }] },
+    });
+
+    const setup = (attempts: number) => {
+      const ctx = makeService();
+      ctx.prisma.webhookEvent = {
+        findUnique: jest.fn().mockResolvedValue(failingRecord(attempts)),
+        update: jest.fn().mockResolvedValue({}),
+      };
+      ctx.prisma.repository = { findUnique: jest.fn().mockResolvedValue(repo) };
+      ctx.syncDispatcher.processCommit.mockRejectedValue(new Error('ClickUp 503'));
+      return ctx;
+    };
+
+    it('schedules the next retry with backoff after a failure', async () => {
+      const { service, prisma } = setup(0);
+      const before = Date.now();
+      await service.processWebhookRecord('evt-1');
+
+      const data = prisma.webhookEvent.update.mock.calls[0][0].data;
+      expect(data.attempts).toBe(1);
+      expect(data.error).toMatch(/ClickUp 503/);
+      const delayMs = data.nextAttemptAt.getTime() - before;
+      expect(delayMs).toBeGreaterThanOrEqual(60_000 - 1000);
+      expect(delayMs).toBeLessThan(2 * 60_000);
+    });
+
+    it('stops retrying automatically after the last backoff step', async () => {
+      const { service, prisma } = setup(WEBHOOK_RETRY_DELAYS_MINUTES.length);
+      await service.processWebhookRecord('evt-1');
+
+      const data = prisma.webhookEvent.update.mock.calls[0][0].data;
+      expect(data.attempts).toBe(WEBHOOK_RETRY_DELAYS_MINUTES.length + 1);
+      expect(data.nextAttemptAt).toBeNull();
+    });
+
+    it('sweeps new events and failed events whose retry is due', async () => {
+      const { service, prisma } = makeService();
+      prisma.webhookEvent = { findMany: jest.fn().mockResolvedValue([]) };
+      await service.recoverPendingWebhooks();
+
+      const where = prisma.webhookEvent.findMany.mock.calls[0][0].where;
+      expect(where.processed).toBe(false);
+      expect(where.OR).toEqual([{ error: null }, { nextAttemptAt: { lte: expect.any(Date) } }]);
     });
   });
 

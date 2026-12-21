@@ -428,6 +428,11 @@ function renderRepositories(): string {
               </div>
             </div>
 
+            ${!r.config?.targetListId ? `
+            <div class="mt-4 px-3 py-2 rounded-lg bg-amber-950/40 border border-amber-800/60 text-amber-300 text-[11px]">
+              ⚠️ No ClickUp list set. Suggestions for this repository wait in the Review Center and can't be approved until you set a list ID below.
+            </div>` : ''}
+
             <div class="mt-4 flex items-center justify-between text-xs">
               <span class="text-slate-500 text-[11px]">List ID: <code class="text-slate-300">${escapeHtml(r.config?.targetListId || 'Not configured')}</code></span>
               <button data-edit-repo="${escapeHtml(r.id)}" class="text-xs text-brand-400 hover:text-brand-300 font-semibold">

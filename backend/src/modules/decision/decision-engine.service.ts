@@ -81,6 +81,13 @@ export class DecisionEngineService {
     // 2. Action mapping from AI output
     const action = ActionDecision[aiOutput.recommendedAction] || ActionDecision.CREATE_TASK;
 
+    const normalizedTargetId =
+      aiOutput.targetExistingTaskId && aiOutput.targetExistingTaskId !== 'null'
+        ? aiOutput.targetExistingTaskId
+        : undefined;
+    const needsTargetTask =
+      action === ActionDecision.UPDATE_TASK || action === ActionDecision.ADD_ACTIVITY;
+
     // 3. Status determination: Review mode vs Automatic mode
     let status: SuggestionStatus = SuggestionStatus.PENDING_REVIEW;
     let reason = aiOutput.reasoning || 'Evaluated by Decision Engine';
@@ -94,16 +101,19 @@ export class DecisionEngineService {
     } else if (confidence < minThreshold) {
       status = SuggestionStatus.PENDING_REVIEW;
       reason = `Confidence score (${confidence.toFixed(2)}) is below auto-approval threshold (${minThreshold.toFixed(2)}). Sent to Review Center.`;
+    } else if (!config?.targetListId) {
+      // Without a list there is nowhere to sync to; don't leave it silently APPROVED
+      status = SuggestionStatus.PENDING_REVIEW;
+      reason = `No target ClickUp list is configured for this repository, so it can't be synced automatically. Set a list ID on the repository, then approve it.`;
+    } else if (needsTargetTask && !normalizedTargetId) {
+      // An update or comment with no known task to attach to: let a person decide
+      status = SuggestionStatus.PENDING_REVIEW;
+      reason = `Recommended ${action} but no matching existing ClickUp task was found. Sent to Review Center; approving will create a new task.`;
     } else {
       // Auto-approved! Ready to synchronize with ClickUp
       status = SuggestionStatus.APPROVED;
       reason = `Auto-approved in AUTOMATIC mode with high confidence (${confidence.toFixed(2)} >= ${minThreshold.toFixed(2)}).`;
     }
-
-    const normalizedTargetId =
-      aiOutput.targetExistingTaskId && aiOutput.targetExistingTaskId !== 'null'
-        ? aiOutput.targetExistingTaskId
-        : undefined;
 
     this.logger.log(`Decision made: Action=${action}, Status=${status}, Reason=${reason}`);
 

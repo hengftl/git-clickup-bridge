@@ -119,6 +119,18 @@ export class SyncDispatcherService {
       customInstructions: config?.customInstructions || undefined,
     });
 
+    // 2b. Only trust a target task the AI picked from the real list; an invented ID would
+    // make the sync fail (or comment on a task that has nothing to do with this commit).
+    if (aiOutput.targetExistingTaskId) {
+      const knownTaskIds = new Set(existingTasks.map((t) => t.id));
+      if (!knownTaskIds.has(aiOutput.targetExistingTaskId)) {
+        this.logger.warn(
+          `AI suggested target task "${aiOutput.targetExistingTaskId}" for ${commit.sha.slice(0, 7)}, but it is not in the target list. Ignoring it.`,
+        );
+        aiOutput.targetExistingTaskId = undefined;
+      }
+    }
+
     // 3. Store AI Analysis record
     const analysis = await this.prisma.aIAnalysisResult.create({
       data: {
@@ -199,17 +211,9 @@ export class SyncDispatcherService {
     let remoteWriteTaskId: string | undefined;
 
     try {
-      // Determine effective target task ID for UPDATE_TASK / ADD_ACTIVITY
-      let targetTaskId = suggestion.targetClickUpTaskId || undefined;
-
-      if (suggestion.action === ActionDecision.ADD_ACTIVITY && !targetTaskId) {
-        // Attach activity to the most recently synced ClickUp task in this repository if available
-        const recentTask = await this.prisma.clickUpTask.findFirst({
-          where: { repositoryId: repoId },
-          orderBy: { lastSyncedAt: 'desc' },
-        });
-        targetTaskId = recentTask?.clickUpId;
-      }
+      // Target task for UPDATE_TASK / ADD_ACTIVITY. Without one we create a new task below,
+      // rather than guessing (e.g. "the most recently synced task", which is often unrelated).
+      const targetTaskId = suggestion.targetClickUpTaskId || undefined;
 
       if (
         (suggestion.action === ActionDecision.UPDATE_TASK ||

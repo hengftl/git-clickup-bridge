@@ -142,7 +142,7 @@ describe('SyncDispatcherService', () => {
     });
   });
 
-  it('should post an activity comment when action is ADD_ACTIVITY and a recent task exists', async () => {
+  it('should post an activity comment on the target task when action is ADD_ACTIVITY', async () => {
     const { prisma, clickUpService, service } = makeMocks();
     prisma.taskSuggestion.findUnique.mockResolvedValue({
       id: 'sug-1',
@@ -150,11 +150,10 @@ describe('SyncDispatcherService', () => {
       action: ActionDecision.ADD_ACTIVITY,
       proposedTitle: 'Tweak docs typo',
       proposedDescription: 'Fixed minor typo',
-      targetClickUpTaskId: null,
+      targetClickUpTaskId: 'cu_existing_9',
       commit: { sha: '1234567890', message: 'docs: typo', authorName: 'dev', repository: { id: 'repo-1' } },
       analysis: { suggestedPriority: 'LOW', affectedModules: [] },
     });
-    prisma.clickUpTask.findFirst.mockResolvedValue({ clickUpId: 'cu_existing_9' });
 
     await service.executeClickUpSync('sug-1', 'list-1');
 
@@ -168,6 +167,55 @@ describe('SyncDispatcherService', () => {
         data: expect.objectContaining({ status: SuggestionStatus.SYNCED, clickupTaskId: 'cu_existing_9' }),
       }),
     );
+  });
+
+  it('should create a new task, not comment on the latest repo task, when ADD_ACTIVITY has no target', async () => {
+    const { prisma, clickUpService, service } = makeMocks();
+    prisma.taskSuggestion.findUnique.mockResolvedValue({
+      id: 'sug-5',
+      repositoryId: 'repo-1',
+      status: SuggestionStatus.APPROVED,
+      action: ActionDecision.ADD_ACTIVITY,
+      proposedTitle: 'Tweak docs typo',
+      proposedDescription: 'Fixed minor typo',
+      targetClickUpTaskId: null,
+      commit: { sha: '1234567890', message: 'docs: typo', authorName: 'dev', repository: { id: 'repo-1' } },
+      analysis: { suggestedPriority: 'LOW', affectedModules: [] },
+    });
+
+    await service.executeClickUpSync('sug-5', 'list-1');
+
+    expect(prisma.clickUpTask.findFirst).not.toHaveBeenCalled();
+    expect(clickUpService.createTask).toHaveBeenCalledWith(
+      'list-1',
+      expect.objectContaining({ name: 'Tweak docs typo' }),
+    );
+  });
+
+  it('should drop a target task ID the AI made up (not in the ClickUp list)', async () => {
+    const { prisma, aiService, decisionEngine, clickUpService, service } = makeMocks();
+    prisma.commit = { findUnique: jest.fn().mockResolvedValue(commitRow()) };
+    prisma.taskSuggestion.findFirst = jest.fn().mockResolvedValue(null);
+    prisma.taskSuggestion.create = jest.fn().mockResolvedValue({ id: 'sug-new' });
+    prisma.aIAnalysisResult = { create: jest.fn().mockResolvedValue({ id: 'an-1' }) };
+    clickUpService.getTasksInList.mockResolvedValue([{ id: 'cu_real', title: 'Real task' }]);
+    decisionEngine.evaluate.mockReturnValue({ status: SuggestionStatus.PENDING_REVIEW });
+
+    for (const [suggested, expected] of [
+      ['cu_invented', undefined],
+      ['cu_real', 'cu_real'],
+    ]) {
+      aiService.analyze.mockResolvedValue({
+        affectedModules: [],
+        confidenceScore: 0.9,
+        recommendedAction: 'UPDATE_TASK',
+        targetExistingTaskId: suggested,
+      });
+      await service.processCommit('c-1');
+      const calls = decisionEngine.evaluate.mock.calls;
+      const aiOutput = calls[calls.length - 1][0];
+      expect(aiOutput.targetExistingTaskId).toBe(expected);
+    }
   });
 
   it('should fall back to creating a task when UPDATE_TASK has no targetClickUpTaskId', async () => {

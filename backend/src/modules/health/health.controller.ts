@@ -9,6 +9,15 @@ export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Public()
+  @Get('live')
+  @ApiOperation({
+    summary: 'Liveness check without touching the database (use this for keep-alive pings)',
+  })
+  live() {
+    return { status: 'ok', uptimeSeconds: Math.floor(process.uptime()) };
+  }
+
+  @Public()
   @Get()
   @ApiOperation({ summary: 'Health check endpoint for liveness and database readiness' })
   async check() {

@@ -85,16 +85,41 @@ describe('Intelligent Decision Engine', () => {
     recommendedAction: 'CREATE_TASK',
   };
 
-  it('should auto-approve when confidence is high and mode is AUTOMATIC', () => {
-    const config: any = {
-      operatingMode: OperatingMode.AUTOMATIC,
-      autoApproveMinScore: 0.8,
-      branchFilters: ['main'],
-    };
+  const autoConfig: any = {
+    operatingMode: OperatingMode.AUTOMATIC,
+    autoApproveMinScore: 0.8,
+    branchFilters: ['main'],
+    targetListId: 'list-1',
+  };
 
-    const res = engine.evaluate(baseAiOutput, config, 'main');
+  it('should auto-approve when confidence is high and mode is AUTOMATIC', () => {
+    const res = engine.evaluate(baseAiOutput, autoConfig, 'main');
     expect(res.action).toBe(ActionDecision.CREATE_TASK);
     expect(res.status).toBe(SuggestionStatus.APPROVED);
+  });
+
+  it('should send to review instead of silently approving when no ClickUp list is configured', () => {
+    const res = engine.evaluate(baseAiOutput, { ...autoConfig, targetListId: null }, 'main');
+    expect(res.status).toBe(SuggestionStatus.PENDING_REVIEW);
+    expect(res.decisionReason).toMatch(/No target ClickUp list/);
+  });
+
+  it('should send ADD_ACTIVITY / UPDATE_TASK without a target task to review', () => {
+    for (const recommendedAction of ['ADD_ACTIVITY', 'UPDATE_TASK'] as const) {
+      const res = engine.evaluate({ ...baseAiOutput, recommendedAction }, autoConfig, 'main');
+      expect(res.status).toBe(SuggestionStatus.PENDING_REVIEW);
+      expect(res.decisionReason).toMatch(/no matching existing ClickUp task/);
+    }
+  });
+
+  it('should auto-approve UPDATE_TASK when it has a target task', () => {
+    const res = engine.evaluate(
+      { ...baseAiOutput, recommendedAction: 'UPDATE_TASK', targetExistingTaskId: 'cu_1' },
+      autoConfig,
+      'main',
+    );
+    expect(res.status).toBe(SuggestionStatus.APPROVED);
+    expect(res.targetClickUpTaskId).toBe('cu_1');
   });
 
   it('should send to review queue when mode is REVIEW', () => {

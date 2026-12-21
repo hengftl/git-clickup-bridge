@@ -9,12 +9,14 @@ import {
   UnauthorizedException,
   Logger,
   Req,
+  Optional,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
 import { verifyGithubSignature, decryptSecret } from '../../common/security/crypto.util';
 import { Public } from '../../common/security/public.decorator';
 import { WebhooksService } from './webhooks.service';
+import { GitHubCatchUpService } from './github-catchup.service';
 import { TriggerTestWebhookDto } from './dto/webhook.dto';
 import { Request } from 'express';
 
@@ -26,6 +28,7 @@ export class WebhooksController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly webhooksService: WebhooksService,
+    @Optional() private readonly catchUpService?: GitHubCatchUpService,
   ) {}
 
   @Public()
@@ -172,5 +175,17 @@ export class WebhooksController {
   async retryPendingWebhooks() {
     const retried = await this.webhooksService.recoverPendingWebhooks(true);
     return { status: 'ok', retriedCount: retried };
+  }
+
+  @Post('catch-up')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Fetch recent commits from GitHub and process any whose webhooks were missed',
+  })
+  async catchUp() {
+    if (!this.catchUpService) {
+      throw new BadRequestException('GitHub catch-up is not available.');
+    }
+    return this.catchUpService.runCatchUp();
   }
 }

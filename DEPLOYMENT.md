@@ -60,9 +60,22 @@ Render's free web services sleep after 15 minutes of inactivity and take ~30–5
 1. Create a free job on [cron-job.org](https://cron-job.org) or [UptimeRobot](https://uptimerobot.com).
 2. Set it to send a `GET` request every **10 minutes** to:
    ```
-   https://<your-backend>.onrender.com/api/docs
+   https://<your-backend>.onrender.com/api/health/live
    ```
-   *(Pinging `/api/docs` keeps the Node server awake without consuming Neon database compute hours.)*
+   *(`/api/health/live` is a tiny response that keeps the Node server awake without touching the database, so it doesn't use Neon compute hours.)*
+
+**Recovering webhooks missed while the service slept.** GitHub doesn't retry a failed delivery, so the push that wakes a sleeping service is usually lost. Set `GITHUB_TOKEN` (a fine-grained token with read-only **Contents** access to your repositories) and the backend runs a catch-up job: shortly after startup and then every 10 minutes it asks GitHub for recent commits on each monitored branch and processes any it hasn't seen. Commits are never processed twice. You can also trigger it from Swagger with `POST /api/webhooks/catch-up`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GITHUB_CATCHUP_ENABLED` | on when `GITHUB_TOKEN` is set | `true` / `false` to force it on or off (public repos work without a token, but GitHub allows only 60 unauthenticated requests per hour) |
+| `GITHUB_CATCHUP_INTERVAL_MINUTES` | `10` | How often it runs |
+| `GITHUB_CATCHUP_LOOKBACK_HOURS` | `24` | How far back the first run after startup looks (never before the repository was registered) |
+| `GITHUB_CATCHUP_MAX_COMMITS` | `50` | Most commits processed per run, to protect AI quota |
+
+The catch-up covers exact branch names in a repository's branch filters (`main`, `develop`). Glob filters such as `release/*` rely on webhooks only.
+
+**Failed webhook processing is retried automatically** after 1, 5, 30 and 120 minutes. After that the event stays failed until you retry it from the dashboard (`POST /api/webhooks/retry-pending`).
 
 ### Step 4: Deploy the Frontend on Vercel
 The frontend calls `/api` by default. Add a `frontend/vercel.json` file to proxy `/api/*` requests to your Render backend:

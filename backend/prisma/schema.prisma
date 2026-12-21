@@ -98,7 +98,11 @@ model WebhookEvent {
   payload      Json
   processed    Boolean       @default(false)
   error        String?
+  attempts     Int           @default(0)  // Failed processing attempts so far
+  nextAttemptAt DateTime?                 // When the next automatic retry is due; null = no more automatic retries
   createdAt    DateTime      @default(now())
+
+  @@index([processed, nextAttemptAt])
 }
 
 model Commit {

@@ -5,6 +5,12 @@ import { GitHubDiffService } from './github-diff.service';
 import { isBranchMonitored } from '../decision/decision-engine.service';
 import { SuggestionStatus } from '@prisma/client';
 
+/**
+ * Delay before each automatic retry of a failed webhook (minutes). After the last one the
+ * event stays failed until retried by hand (POST /api/webhooks/retry-pending).
+ */
+export const WEBHOOK_RETRY_DELAYS_MINUTES = [1, 5, 30, 120];
+
 @Injectable()
 export class WebhooksService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WebhooksService.name);
@@ -46,12 +52,20 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /**
+   * Process unprocessed webhook events: new ones (never attempted, e.g. left over after a
+   * restart) and failed ones whose backoff delay has passed. With `includeErrored`, every
+   * unprocessed event is retried now, including ones that ran out of automatic retries.
+   */
   async recoverPendingWebhooks(includeErrored = false): Promise<number> {
     try {
       const pending = await this.prisma.webhookEvent.findMany({
         where: includeErrored
           ? { processed: false }
-          : { processed: false, error: null },
+          : {
+              processed: false,
+              OR: [{ error: null }, { nextAttemptAt: { lte: new Date() } }],
+            },
         orderBy: { createdAt: 'asc' },
         take: 20,
       });
@@ -98,17 +112,43 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
 
       await this.prisma.webhookEvent.update({
         where: { id: record.id },
-        data: { processed: true, error: null },
+        data: { processed: true, error: null, nextAttemptAt: null },
       });
     } catch (err: any) {
       this.logger.error(`Error processing webhook record ${webhookRecordId}: ${err.message}`, err.stack);
-      await this.prisma.webhookEvent.update({
-        where: { id: webhookRecordId },
-        data: { error: err.message },
-      });
+      await this.recordFailure(webhookRecordId, err.message).catch((updateErr: any) =>
+        this.logger.error(`Could not record failure for webhook ${webhookRecordId}: ${updateErr.message}`),
+      );
     } finally {
       this.inFlightIds.delete(webhookRecordId);
     }
+  }
+
+  /** Count the failed attempt and schedule the next automatic retry, if any are left. */
+  private async recordFailure(webhookRecordId: string, message: string): Promise<void> {
+    const record = await this.prisma.webhookEvent.findUnique({
+      where: { id: webhookRecordId },
+      select: { attempts: true },
+    });
+    const attempts = (record?.attempts ?? 0) + 1;
+    const delayMinutes = WEBHOOK_RETRY_DELAYS_MINUTES[attempts - 1];
+    const nextAttemptAt =
+      delayMinutes !== undefined ? new Date(Date.now() + delayMinutes * 60_000) : null;
+
+    if (nextAttemptAt) {
+      this.logger.warn(
+        `Webhook ${webhookRecordId} failed (attempt ${attempts}). Retrying automatically in ${delayMinutes} min.`,
+      );
+    } else {
+      this.logger.error(
+        `Webhook ${webhookRecordId} failed ${attempts} times. No more automatic retries; use "retry pending" to try again.`,
+      );
+    }
+
+    await this.prisma.webhookEvent.update({
+      where: { id: webhookRecordId },
+      data: { error: String(message).slice(0, 2000), attempts, nextAttemptAt },
+    });
   }
 
   async processGithubEvent(event: string, payload: any, repo: any): Promise<void> {
@@ -155,7 +195,7 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     const failures: string[] = [];
     for (const c of commits) {
       try {
-        await this.processPushCommit(c, branch, repo);
+        await this.ingestPushCommit(c, branch, repo);
       } catch (err: any) {
         // Keep going: one bad commit must not block the rest of the push.
         // Already-synced commits are skipped on retry, so re-running the webhook is safe.
@@ -169,7 +209,8 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async processPushCommit(c: any, branch: string, repo: any): Promise<void> {
+  /** Store one commit from a push (or the catch-up job) and run it through the pipeline. */
+  async ingestPushCommit(c: any, branch: string, repo: any): Promise<void> {
     // A merge or squash commit for a PR that already has a task would duplicate that task
     const prNumber = extractPullRequestNumber(c.message);
     if (prNumber !== null && (await this.findPullRequestSuggestion(repo.id, prNumber))) {
