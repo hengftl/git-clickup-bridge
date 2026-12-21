@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="gcb-grad" x1="6" y1="32" x2="58" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f05032"/>
+      <stop offset="52%" stop-color="#7b68ee"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="gcb-up" x1="38" y1="20" x2="58" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ec4899"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#0f172a"/>
+  <path d="M22 36C27 25 37 25 42 36" stroke="url(#gcb-grad)" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M23 36H41" stroke="url(#gcb-grad)" stroke-width="3" stroke-linecap="round" opacity=".55"/>
+  <rect x="8" y="25" width="16" height="16" rx="3.5" transform="rotate(45 16 33)" fill="#f05032"/>
+  <circle cx="16" cy="29.5" r="2" fill="#fff"/>
+  <circle cx="16" cy="36.5" r="2" fill="#fff"/>
+  <path d="M16 31.5V34.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M40 31.5L47.5 24.5L55 31.5" stroke="url(#gcb-up)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M41 37.5C43.5 41 51.5 41 54 37.5" stroke="url(#gcb-grad)" stroke-width="4" stroke-linecap="round"/>
+</svg>
