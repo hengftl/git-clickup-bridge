@@ -2,12 +2,22 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { ClickUpService } from '../clickup/clickup.service';
 import { AIService } from '../ai/ai.service';
-import { DecisionEngineService } from '../decision/decision-engine.service';
+import { DecisionEngineService, isBranchMonitored } from '../decision/decision-engine.service';
 import { ActionDecision, SuggestionStatus } from '@prisma/client';
+
+export interface ProcessCommitOptions {
+  /**
+   * Branch to check against the repository's branch filters. Defaults to the commit's branch.
+   * Pull requests pass their base branch here (e.g. `main`), since the head branch is usually
+   * a feature branch.
+   */
+  filterBranch?: string;
+}
 
 @Injectable()
 export class SyncDispatcherService {
   private readonly logger = new Logger(SyncDispatcherService.name);
+  private readonly inFlightCommitIds = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -18,8 +28,25 @@ export class SyncDispatcherService {
 
   /**
    * Process a commit through AI Analysis, Decision Engine, and ClickUp Sync.
+   *
+   * Idempotent per commit: a commit that already has a suggestion is never analyzed again,
+   * so the same SHA arriving via push + pull_request, or a webhook retry, cannot create a
+   * duplicate ClickUp task. A previously FAILED sync is retried instead of re-analyzed.
    */
-  async processCommit(commitId: string) {
+  async processCommit(commitId: string, options: ProcessCommitOptions = {}) {
+    if (this.inFlightCommitIds.has(commitId)) {
+      this.logger.log(`Commit ${commitId} is already being processed. Skipping concurrent run.`);
+      return null;
+    }
+    this.inFlightCommitIds.add(commitId);
+    try {
+      return await this.processCommitOnce(commitId, options);
+    } finally {
+      this.inFlightCommitIds.delete(commitId);
+    }
+  }
+
+  private async processCommitOnce(commitId: string, options: ProcessCommitOptions) {
     const commit = await this.prisma.commit.findUnique({
       where: { id: commitId },
       include: {
@@ -35,6 +62,38 @@ export class SyncDispatcherService {
 
     const repo = commit.repository;
     const config = repo.config;
+    const filterBranch = options.filterBranch || commit.branch;
+
+    // 0a. Idempotency: never analyze the same commit twice
+    const existingSuggestion = await this.prisma.taskSuggestion.findFirst({
+      where: { commitId: commit.id },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (existingSuggestion) {
+      if (
+        existingSuggestion.status === SuggestionStatus.FAILED &&
+        existingSuggestion.action !== ActionDecision.IGNORE &&
+        config?.targetListId
+      ) {
+        this.logger.log(
+          `Commit ${commit.sha.slice(0, 7)} has a FAILED suggestion ${existingSuggestion.id}; retrying ClickUp sync.`,
+        );
+        await this.executeClickUpSync(existingSuggestion.id, config.targetListId, commit);
+      } else {
+        this.logger.log(
+          `Commit ${commit.sha.slice(0, 7)} already has suggestion ${existingSuggestion.id} (${existingSuggestion.status}). Skipping.`,
+        );
+      }
+      return existingSuggestion;
+    }
+
+    // 0b. Branch filter before any GitHub/ClickUp/AI calls (saves AI quota)
+    if (!isBranchMonitored(config, filterBranch)) {
+      this.logger.log(
+        `Branch '${filterBranch}' is not monitored for ${repo.fullName}. Skipping analysis of ${commit.sha.slice(0, 7)}.`,
+      );
+      return null;
+    }
 
     // 1. Gather existing tasks in the target ClickUp list for contextual duplicate prevention
     let existingTasks: Array<{ id: string; title: string; status?: string }> = [];
@@ -78,7 +137,7 @@ export class SyncDispatcherService {
     });
 
     // 4. Run Decision Engine
-    const decision = this.decisionEngine.evaluate(aiOutput, config, commit.branch);
+    const decision = this.decisionEngine.evaluate(aiOutput, config, filterBranch);
 
     // 5. Store Task Suggestion
     const suggestion = await this.prisma.taskSuggestion.create({
@@ -123,12 +182,21 @@ export class SyncDispatcherService {
 
     if (!suggestion) throw new Error(`Suggestion ${suggestionId} not found`);
 
+    if (suggestion.status === SuggestionStatus.SYNCED) {
+      this.logger.log(`Suggestion ${suggestion.id} is already synced to ClickUp. Skipping.`);
+      return;
+    }
+
     const commit = commitParam || suggestion.commit;
     const repo = commit?.repository;
     const repoId = repo?.id || suggestion.repositoryId;
     const shortSha = commit?.sha ? commit.sha.slice(0, 7) : 'unknown';
     const commitUrl = commit?.url || '#';
     const author = commit?.authorName || 'developer';
+
+    // Set once ClickUp has accepted the write. After that point a local failure must not mark
+    // the suggestion FAILED, or a retry would create a duplicate task/comment in ClickUp.
+    let remoteWriteTaskId: string | undefined;
 
     try {
       // Determine effective target task ID for UPDATE_TASK / ADD_ACTIVITY
@@ -157,6 +225,7 @@ export class SyncDispatcherService {
           targetTaskId,
           `${prefix}\n\n${suggestion.proposedDescription}\n\nCommit: [${shortSha}](${commitUrl}) by @${author}`,
         );
+        remoteWriteTaskId = targetTaskId;
 
         const taskUrl = `https://app.clickup.com/t/${targetTaskId}`;
 
@@ -219,13 +288,24 @@ export class SyncDispatcherService {
 
       const taskRes = await this.clickUpService.createTask(listId, {
         name: suggestion.proposedTitle,
-        description: `${suggestion.proposedDescription}\n\n**Commit Reference:** [${shortSha}](${commitUrl}) by @${author}`,
+        markdown_content: `${suggestion.proposedDescription}\n\n**Commit Reference:** [${shortSha}](${commitUrl}) by @${author}`,
         priority,
         tags: suggestion.analysis?.affectedModules || [],
       });
 
       const clickupId = taskRes.id;
       const clickupUrl = taskRes.url || `https://app.clickup.com/t/${clickupId}`;
+      remoteWriteTaskId = clickupId;
+
+      // Mark synced right away so nothing after this point can lead to a duplicate task
+      await this.prisma.taskSuggestion.update({
+        where: { id: suggestion.id },
+        data: {
+          status: SuggestionStatus.SYNCED,
+          clickupTaskId: clickupId,
+          clickupTaskUrl: clickupUrl,
+        },
+      });
 
       // Save local ClickUp task mapping
       await this.prisma.clickUpTask.upsert({
@@ -245,22 +325,18 @@ export class SyncDispatcherService {
         },
       });
 
-      // Update Suggestion state
-      await this.prisma.taskSuggestion.update({
-        where: { id: suggestion.id },
-        data: {
-          status: SuggestionStatus.SYNCED,
-          clickupTaskId: clickupId,
-          clickupTaskUrl: clickupUrl,
-        },
-      });
-
-      // Add commit link comment
+      // Add commit link comment (best-effort: the task already exists)
       if (commit?.message) {
-        await this.clickUpService.addComment(
-          clickupId,
-          `🚀 **Git-ClickUp Bridge Sync**\nLinked commit [${shortSha}](${commitUrl}): "${commit.message.split('\n')[0]}"`,
-        );
+        try {
+          await this.clickUpService.addComment(
+            clickupId,
+            `🚀 **Git-ClickUp Bridge Sync**\nLinked commit [${shortSha}](${commitUrl}): "${commit.message.split('\n')[0]}"`,
+          );
+        } catch (commentErr: any) {
+          this.logger.warn(
+            `Created ClickUp task ${clickupId} but could not add the commit link comment: ${commentErr.message}`,
+          );
+        }
       }
 
       // Record Sync Log
@@ -278,6 +354,24 @@ export class SyncDispatcherService {
 
       this.logger.log(`Successfully created ClickUp task ${clickupId} for suggestion ${suggestion.id}`);
     } catch (err: any) {
+      if (remoteWriteTaskId) {
+        // ClickUp already has the task/comment; only local bookkeeping failed. Don't retry.
+        this.logger.error(
+          `ClickUp write for suggestion ${suggestion.id} succeeded (task ${remoteWriteTaskId}) but local bookkeeping failed: ${err.message}`,
+        );
+        await this.prisma.taskSuggestion
+          .update({
+            where: { id: suggestion.id },
+            data: {
+              status: SuggestionStatus.SYNCED,
+              clickupTaskId: remoteWriteTaskId,
+              clickupTaskUrl: `https://app.clickup.com/t/${remoteWriteTaskId}`,
+            },
+          })
+          .catch(() => undefined);
+        return;
+      }
+
       this.logger.error(
         `Failed to synchronize ClickUp task for suggestion ${suggestion.id}: ${err.message}`,
       );

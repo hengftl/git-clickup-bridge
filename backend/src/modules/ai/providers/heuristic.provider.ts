@@ -19,19 +19,44 @@ export class HeuristicProvider implements IAIProvider {
       files.length > 0 &&
       files.every((f) => f.endsWith('.lock') || f.endsWith('package-lock.json') || f.endsWith('yarn.lock'));
 
-    if (msg.includes('fix') || msg.includes('bug') || msg.includes('patch') || msg.includes('issue')) {
+    // Conventional-commit type (e.g. "fix(auth): ...") is the strongest signal we have
+    const subject = msg.split('\n')[0];
+    const conventionalType = subject.match(/^(\w+)(\([^)]*\))?!?:/)?.[1];
+
+    // Whole-word matching, so "docker" isn't "docs" and "prefix" isn't "fix"
+    const BUG_RE = /\b(fix|fixes|fixed|hotfix|bug|bugs|bugfix|patch|issue)\b/;
+    const REFACTOR_RE = /\b(refactor|refactors|refactored|cleanup|clean up|reorganize|restructure)\b/;
+    const DOCS_RE = /\b(docs?|documentation|readme)\b/;
+    const CHORE_RE = /\b(chore|bump|bumps|deps|dependencies|dependency)\b/;
+
+    const typeCategory: Record<string, AIAnalysisOutput['category']> = {
+      feat: 'Feature',
+      feature: 'Feature',
+      fix: 'Bug Fix',
+      hotfix: 'Bug Fix',
+      refactor: 'Refactoring',
+      perf: 'Refactoring',
+      docs: 'Documentation',
+      chore: 'Maintenance',
+      build: 'Maintenance',
+      ci: 'Maintenance',
+      deps: 'Maintenance',
+    };
+
+    if (conventionalType && typeCategory[conventionalType]) {
+      category = typeCategory[conventionalType];
+    } else if (BUG_RE.test(msg)) {
       category = 'Bug Fix';
-      priority = 'HIGH';
-    } else if (msg.includes('refactor') || msg.includes('clean') || msg.includes('reorganize')) {
+    } else if (REFACTOR_RE.test(msg)) {
       category = 'Refactoring';
-      priority = 'LOW';
-    } else if (msg.includes('doc') || msg.includes('readme') || allMarkdown) {
+    } else if (DOCS_RE.test(msg) || allMarkdown) {
       category = 'Documentation';
-      priority = 'LOW';
-    } else if (msg.includes('chore') || msg.includes('bump') || msg.includes('deps') || allLockfiles) {
+    } else if (CHORE_RE.test(msg) || allLockfiles) {
       category = 'Maintenance';
-      priority = 'LOW';
     }
+
+    if (category === 'Bug Fix') priority = 'HIGH';
+    else if (category !== 'Feature') priority = 'LOW';
 
     // Action decision heuristics
     const isTiny = (input.additions || 0) + (input.deletions || 0) < 5 && files.length <= 1;
@@ -82,10 +107,34 @@ export class HeuristicProvider implements IAIProvider {
       affectedModules: modules.slice(0, 6),
       category,
       suggestedPriority: priority,
-      confidenceScore: 0.88,
+      confidenceScore: this.scoreConfidence(action, Boolean(conventionalType), files.length, input),
       reasoning: `Categorized as ${category} with recommended action ${action} based on commit message semantic analysis and file change distribution.`,
       recommendedAction: action,
       targetExistingTaskId,
     };
   }
+
+  /**
+   * Keyword rules are a guess, not an analysis. Their confidence stays below the default
+   * auto-approve threshold (0.80), so in AUTOMATIC mode heuristic results go to the Review
+   * Center instead of creating a ClickUp task for every commit. Teams that trust the
+   * heuristic can lower the repository's autoApproveMinScore.
+   */
+  private scoreConfidence(
+    action: AIAnalysisOutput['recommendedAction'],
+    hasConventionalType: boolean,
+    fileCount: number,
+    input: AIAnalysisInput,
+  ): number {
+    // Lockfile-only commits are reliably noise
+    if (action === 'IGNORE') return 0.9;
+
+    let score = 0.5;
+    if (hasConventionalType) score += 0.15;
+    if (fileCount > 0) score += 0.05;
+    if (input.rawDiff) score += 0.05;
+    return Math.min(HEURISTIC_MAX_CONFIDENCE, Number(score.toFixed(2)));
+  }
 }
+
+export const HEURISTIC_MAX_CONFIDENCE = 0.75;

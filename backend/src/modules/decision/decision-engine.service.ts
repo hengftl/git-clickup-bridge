@@ -35,6 +35,23 @@ export function matchesBranchPattern(branchName: string, pattern: string): boole
   return new RegExp(regexStr).test(normalizedBranch);
 }
 
+export const DEFAULT_BRANCH_FILTERS = ['main', 'master', 'develop'];
+
+/**
+ * Whether a branch is monitored by a repository's branch filters.
+ * An empty filter list means "monitor every branch".
+ */
+export function isBranchMonitored(
+  config: Pick<RepositoryConfig, 'branchFilters'> | null | undefined,
+  branchName: string,
+): boolean {
+  const branchFilters = config?.branchFilters ?? DEFAULT_BRANCH_FILTERS;
+  return (
+    branchFilters.length === 0 ||
+    branchFilters.some((pattern) => matchesBranchPattern(branchName, pattern))
+  );
+}
+
 @Injectable()
 export class DecisionEngineService {
   private readonly logger = new Logger(DecisionEngineService.name);
@@ -47,14 +64,10 @@ export class DecisionEngineService {
     const confidence = aiOutput.confidenceScore;
     const minThreshold = config?.autoApproveMinScore ?? 0.8;
     const operatingMode = config?.operatingMode ?? OperatingMode.AUTOMATIC;
-    const branchFilters = config?.branchFilters ?? ['main', 'master', 'develop'];
+    const branchFilters = config?.branchFilters ?? DEFAULT_BRANCH_FILTERS;
 
     // 1. Branch check: exact or glob pattern matching
-    const isBranchMonitored =
-      branchFilters.length === 0 ||
-      branchFilters.some((pattern) => matchesBranchPattern(branchName, pattern));
-
-    if (!isBranchMonitored) {
+    if (!isBranchMonitored(config, branchName)) {
       return {
         action: ActionDecision.IGNORE,
         status: SuggestionStatus.REJECTED,

@@ -8,6 +8,7 @@ import {
   Query,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
@@ -101,11 +102,20 @@ export class ReviewController {
       throw new BadRequestException('Target ClickUp List ID is required for synchronization.');
     }
 
-    // Update status to APPROVED
-    await this.prisma.taskSuggestion.update({
-      where: { id },
+    // Atomically claim the suggestion: only PENDING_REVIEW (or a FAILED retry) can be approved.
+    // This stops a double-click or a re-approve of a SYNCED suggestion from creating a second task.
+    const claimed = await this.prisma.taskSuggestion.updateMany({
+      where: {
+        id,
+        status: { in: [SuggestionStatus.PENDING_REVIEW, SuggestionStatus.FAILED] },
+      },
       data: { status: SuggestionStatus.APPROVED },
     });
+    if (claimed.count === 0) {
+      throw new ConflictException(
+        `Suggestion cannot be approved from status ${suggestion.status}. Only pending or failed suggestions can be approved.`,
+      );
+    }
 
     // Execute sync
     await this.syncDispatcher.executeClickUpSync(suggestion.id, targetListId);

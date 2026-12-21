@@ -4,10 +4,32 @@ import { decryptSecret } from '../../common/security/crypto.util';
 
 export interface ClickUpTaskPayload {
   name: string;
-  description: string;
+  /** Plain-text description. ClickUp shows this field literally (markdown is not rendered). */
+  description?: string;
+  /** Markdown description. ClickUp renders it as rich text and prefers it over `description`. */
+  markdown_content?: string;
   priority?: number; // 1: Urgent, 2: High, 3: Normal, 4: Low
   status?: string;
   tags?: string[];
+}
+
+/**
+ * ClickUp's `comment_text` field is plain text, so markdown such as `## heading`,
+ * `**bold**` or `[label](url)` would show up literally. Convert it to readable plain text.
+ */
+export function markdownToPlainText(markdown: string): string {
+  return (markdown || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^#{1,6}\s+/gm, '') // headings
+    .replace(/^\s*-{3,}\s*$/gm, '') // horizontal rules
+    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '$1 ($2)') // images
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)') // links
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1') // bold
+    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1$2') // italic
+    .replace(/`([^`\n]+)`/g, '$1') // inline code
+    .replace(/^>\s?/gm, '') // blockquotes
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 @Injectable()
@@ -111,7 +133,7 @@ export class ClickUpService {
     this.logger.log(`Adding comment to ClickUp task ${taskId}`);
     return this.request(`/task/${taskId}/comment`, {
       method: 'POST',
-      body: JSON.stringify({ comment_text: commentText, notify_all: false }),
+      body: JSON.stringify({ comment_text: markdownToPlainText(commentText), notify_all: false }),
     });
   }
 

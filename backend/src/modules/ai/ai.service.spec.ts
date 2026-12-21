@@ -84,4 +84,28 @@ describe('AIService & HeuristicProvider', () => {
     expect(result.category).toBe('Feature');
     expect(result.recommendedAction).toBe('CREATE_TASK');
   });
+
+  describe('heuristic keyword matching and confidence', () => {
+    const heuristic = new HeuristicProvider();
+    const run = (commitMessage: string, extra: Partial<AIAnalysisInput> = {}) =>
+      heuristic.analyzeCommit({ ...sampleInput, commitMessage, ...extra });
+
+    it('does not treat "docker" as documentation or "prefix" as a bug fix', async () => {
+      expect((await run('Add docker compose healthcheck')).category).toBe('Feature');
+      expect((await run('Add URL prefix option to router')).category).toBe('Feature');
+    });
+
+    it('uses the conventional-commit type when present', async () => {
+      expect((await run('fix(auth): reject expired tokens')).category).toBe('Bug Fix');
+      expect((await run('docs: explain setup')).category).toBe('Documentation');
+      expect((await run('feat: fix-free onboarding flow')).category).toBe('Feature');
+    });
+
+    it('stays below the default 0.80 auto-approve threshold', async () => {
+      const best = await run('feat(api): add health endpoint', { rawDiff: '+ code' });
+      const weak = await run('stuff', { changedFiles: [] });
+      expect(best.confidenceScore).toBeLessThan(0.8);
+      expect(weak.confidenceScore).toBeLessThan(best.confidenceScore);
+    });
+  });
 });

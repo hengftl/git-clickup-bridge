@@ -2,6 +2,8 @@ import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/commo
 import { PrismaService } from '../../database/prisma.service';
 import { SyncDispatcherService } from '../sync/sync-dispatcher.service';
 import { GitHubDiffService } from './github-diff.service';
+import { isBranchMonitored } from '../decision/decision-engine.service';
+import { SuggestionStatus } from '@prisma/client';
 
 @Injectable()
 export class WebhooksService implements OnModuleInit, OnModuleDestroy {
@@ -117,102 +119,201 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const enableDiffAnalysis = repo.config?.enableDiffAnalysis !== false;
-
     if (event === 'push') {
-      const ref = payload.ref || '';
-      const branch = ref.replace('refs/heads/', '');
-      const commits = payload.commits || [];
-
-      this.logger.log(
-        `Processing push event on ${repo.fullName} branch ${branch} with ${commits.length} commits`,
-      );
-
-      for (const c of commits) {
-        const payloadFiles: string[] = [
-          ...(c.added || []),
-          ...(c.modified || []),
-          ...(c.removed || []),
-        ];
-
-        const diffStats = enableDiffAnalysis
-          ? await this.githubDiffService.fetchCommitDiff(repo.fullName, c.id)
-          : null;
-
-        const commitRecord = await this.prisma.commit.upsert({
-          where: { sha: c.id },
-          create: {
-            sha: c.id,
-            message: c.message,
-            authorName: c.author?.name || c.author?.username,
-            authorEmail: c.author?.email,
-            branch,
-            url: c.url,
-            repositoryId: repo.id,
-            changedFiles:
-              diffStats && diffStats.changedFiles.length > 0
-                ? diffStats.changedFiles
-                : payloadFiles,
-            additions: diffStats?.additions ?? 0,
-            deletions: diffStats?.deletions ?? 0,
-            rawDiff: diffStats?.rawDiff ?? null,
-          },
-          update: {
-            message: c.message,
-            branch,
-            ...(diffStats
-              ? {
-                  changedFiles:
-                    diffStats.changedFiles.length > 0 ? diffStats.changedFiles : payloadFiles,
-                  additions: diffStats.additions,
-                  deletions: diffStats.deletions,
-                  rawDiff: diffStats.rawDiff ?? null,
-                }
-              : {}),
-          },
-        });
-
-        await this.syncDispatcher.processCommit(commitRecord.id);
-      }
+      await this.processPushEvent(payload, repo);
     } else if (event === 'pull_request') {
-      const pr = payload.pull_request;
-      const action = payload.action;
-      if (!pr) return;
-
-      this.logger.log(`Processing pull_request event "${action}" for PR #${pr.number}: "${pr.title}"`);
-
-      if (['opened', 'synchronize', 'closed'].includes(action) && pr.head?.sha) {
-        const diffStats = enableDiffAnalysis
-          ? await this.githubDiffService.fetchCommitDiff(repo.fullName, pr.head.sha)
-          : null;
-
-        const commitRecord = await this.prisma.commit.upsert({
-          where: { sha: pr.head.sha },
-          create: {
-            sha: pr.head.sha,
-            message: `PR #${pr.number}: ${pr.title}\n\n${pr.body || ''}`,
-            authorName: pr.user?.login,
-            branch: pr.head?.ref || 'unknown',
-            url: pr.html_url,
-            repositoryId: repo.id,
-            changedFiles: diffStats?.changedFiles ?? [],
-            additions: pr.additions ?? diffStats?.additions ?? 0,
-            deletions: pr.deletions ?? diffStats?.deletions ?? 0,
-            rawDiff: diffStats?.rawDiff ?? null,
-          },
-          update: {
-            message: `PR #${pr.number}: ${pr.title}\n\n${pr.body || ''}`,
-            ...(diffStats
-              ? {
-                  changedFiles: diffStats.changedFiles,
-                  rawDiff: diffStats.rawDiff ?? null,
-                }
-              : {}),
-          },
-        });
-
-        await this.syncDispatcher.processCommit(commitRecord.id);
-      }
+      await this.processPullRequestEvent(payload, repo);
     }
   }
+
+  private async processPushEvent(payload: any, repo: any): Promise<void> {
+    const ref: string = payload.ref || '';
+    if (!ref.startsWith('refs/heads/')) {
+      this.logger.log(`Ignoring push to non-branch ref "${ref}" on ${repo.fullName}.`);
+      return;
+    }
+    if (payload.deleted) {
+      this.logger.log(`Ignoring branch deletion "${ref}" on ${repo.fullName}.`);
+      return;
+    }
+
+    const branch = ref.replace('refs/heads/', '');
+    const commits: any[] = payload.commits || [];
+
+    // Filter before any GitHub diff fetch or AI call, so unmonitored branches cost nothing
+    if (!isBranchMonitored(repo.config, branch)) {
+      this.logger.log(
+        `Branch '${branch}' is not monitored for ${repo.fullName}. Skipping ${commits.length} commit(s).`,
+      );
+      return;
+    }
+
+    this.logger.log(
+      `Processing push event on ${repo.fullName} branch ${branch} with ${commits.length} commits`,
+    );
+
+    const failures: string[] = [];
+    for (const c of commits) {
+      try {
+        await this.processPushCommit(c, branch, repo);
+      } catch (err: any) {
+        // Keep going: one bad commit must not block the rest of the push.
+        // Already-synced commits are skipped on retry, so re-running the webhook is safe.
+        this.logger.error(`Failed to process commit ${String(c?.id).slice(0, 7)}: ${err.message}`);
+        failures.push(`${String(c?.id).slice(0, 7)}: ${err.message}`);
+      }
+    }
+
+    if (failures.length > 0) {
+      throw new Error(`${failures.length} of ${commits.length} commit(s) failed: ${failures.join('; ')}`);
+    }
+  }
+
+  private async processPushCommit(c: any, branch: string, repo: any): Promise<void> {
+    // A merge or squash commit for a PR that already has a task would duplicate that task
+    const prNumber = extractPullRequestNumber(c.message);
+    if (prNumber !== null && (await this.findPullRequestSuggestion(repo.id, prNumber))) {
+      this.logger.log(
+        `Commit ${String(c.id).slice(0, 7)} is the merge of PR #${prNumber}, which already has a task. Skipping.`,
+      );
+      return;
+    }
+
+    const payloadFiles: string[] = [...(c.added || []), ...(c.modified || []), ...(c.removed || [])];
+    const enableDiffAnalysis = repo.config?.enableDiffAnalysis !== false;
+    const diffStats = enableDiffAnalysis
+      ? await this.githubDiffService.fetchCommitDiff(repo.fullName, c.id)
+      : null;
+
+    const commitRecord = await this.prisma.commit.upsert({
+      where: { sha: c.id },
+      create: {
+        sha: c.id,
+        message: c.message,
+        authorName: c.author?.name || c.author?.username,
+        authorEmail: c.author?.email,
+        branch,
+        url: c.url,
+        repositoryId: repo.id,
+        changedFiles:
+          diffStats && diffStats.changedFiles.length > 0 ? diffStats.changedFiles : payloadFiles,
+        additions: diffStats?.additions ?? 0,
+        deletions: diffStats?.deletions ?? 0,
+        rawDiff: diffStats?.rawDiff ?? null,
+      },
+      update: {
+        message: c.message,
+        branch,
+        ...(diffStats
+          ? {
+              changedFiles:
+                diffStats.changedFiles.length > 0 ? diffStats.changedFiles : payloadFiles,
+              additions: diffStats.additions,
+              deletions: diffStats.deletions,
+              rawDiff: diffStats.rawDiff ?? null,
+            }
+          : {}),
+      },
+    });
+
+    await this.syncDispatcher.processCommit(commitRecord.id, { filterBranch: branch });
+  }
+
+  private async processPullRequestEvent(payload: any, repo: any): Promise<void> {
+    const pr = payload.pull_request;
+    const action: string = payload.action;
+    if (!pr || !pr.head?.sha) return;
+
+    this.logger.log(`Processing pull_request event "${action}" for PR #${pr.number}: "${pr.title}"`);
+
+    // Only a newly opened/reopened PR or a merged PR is worth a task.
+    // `synchronize` (new pushes to the PR) would create a task per push, and a PR closed
+    // without merging is abandoned work.
+    const isMerged = action === 'closed' && pr.merged === true;
+    if (!['opened', 'reopened'].includes(action) && !isMerged) {
+      this.logger.log(`Ignoring pull_request action "${action}" for PR #${pr.number}.`);
+      return;
+    }
+
+    // PRs are filtered by the branch they target (e.g. main), not their feature branch
+    const baseBranch: string = pr.base?.ref || '';
+    if (!isBranchMonitored(repo.config, baseBranch)) {
+      this.logger.log(
+        `PR #${pr.number} targets unmonitored branch '${baseBranch}' on ${repo.fullName}. Skipping.`,
+      );
+      return;
+    }
+
+    // One task per PR: if this PR already produced a suggestion, don't create another
+    const existing = await this.findPullRequestSuggestion(repo.id, pr.number);
+    if (existing) {
+      if (existing.commitId && existing.status === SuggestionStatus.FAILED) {
+        await this.syncDispatcher.processCommit(existing.commitId, { filterBranch: baseBranch });
+      } else {
+        this.logger.log(
+          `PR #${pr.number} already has suggestion ${existing.id} (${existing.status}). Skipping.`,
+        );
+      }
+      return;
+    }
+
+    const enableDiffAnalysis = repo.config?.enableDiffAnalysis !== false;
+    const diffStats = enableDiffAnalysis
+      ? await this.githubDiffService.fetchCommitDiff(repo.fullName, pr.head.sha)
+      : null;
+    const message = `${pullRequestMessagePrefix(pr.number)} ${pr.title}\n\n${pr.body || ''}`;
+
+    const commitRecord = await this.prisma.commit.upsert({
+      where: { sha: pr.head.sha },
+      create: {
+        sha: pr.head.sha,
+        message,
+        authorName: pr.user?.login,
+        branch: pr.head?.ref || 'unknown',
+        url: pr.html_url,
+        repositoryId: repo.id,
+        changedFiles: diffStats?.changedFiles ?? [],
+        additions: pr.additions ?? diffStats?.additions ?? 0,
+        deletions: pr.deletions ?? diffStats?.deletions ?? 0,
+        rawDiff: diffStats?.rawDiff ?? null,
+      },
+      update: {
+        message,
+        ...(diffStats
+          ? {
+              changedFiles: diffStats.changedFiles,
+              rawDiff: diffStats.rawDiff ?? null,
+            }
+          : {}),
+      },
+    });
+
+    await this.syncDispatcher.processCommit(commitRecord.id, { filterBranch: baseBranch });
+  }
+
+  private findPullRequestSuggestion(repositoryId: string, prNumber: number) {
+    return this.prisma.taskSuggestion.findFirst({
+      where: {
+        repositoryId,
+        commit: { message: { startsWith: pullRequestMessagePrefix(prNumber) } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+}
+
+/** Commit message prefix used for PR records, e.g. "PR #12:". */
+export function pullRequestMessagePrefix(prNumber: number): string {
+  return `PR #${prNumber}:`;
+}
+
+/**
+ * The PR number from a GitHub merge commit ("Merge pull request #12 from ...")
+ * or squash commit ("Add login page (#12)"), or null.
+ */
+export function extractPullRequestNumber(message: string | undefined): number | null {
+  const firstLine = (message || '').split('\n')[0];
+  const match =
+    firstLine.match(/^Merge pull request #(\d+)\b/) || firstLine.match(/\(#(\d+)\)\s*$/);
+  return match ? Number(match[1]) : null;
 }

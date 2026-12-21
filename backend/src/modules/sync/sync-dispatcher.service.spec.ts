@@ -26,8 +26,121 @@ describe('SyncDispatcherService', () => {
     const decisionEngine: any = { evaluate: jest.fn() };
 
     const service = new SyncDispatcherService(prisma, clickUpService, aiService, decisionEngine);
-    return { prisma, clickUpService, service };
+    return { prisma, clickUpService, aiService, decisionEngine, service };
   };
+
+  const commitRow = (overrides: any = {}) => ({
+    id: 'c-1',
+    sha: 'abcdef1234567',
+    message: 'feat: add login',
+    branch: 'main',
+    changedFiles: [],
+    additions: 1,
+    deletions: 0,
+    repository: {
+      id: 'repo-1',
+      fullName: 'acme/app',
+      config: { targetListId: 'list-1', branchFilters: ['main'] },
+    },
+    ...overrides,
+  });
+
+  describe('processCommit idempotency', () => {
+    it('does not analyze a commit that already has a suggestion', async () => {
+      const { prisma, aiService, clickUpService, service } = makeMocks();
+      prisma.commit = { findUnique: jest.fn().mockResolvedValue(commitRow()) };
+      prisma.taskSuggestion.findFirst = jest
+        .fn()
+        .mockResolvedValue({ id: 'sug-old', status: SuggestionStatus.SYNCED, action: ActionDecision.CREATE_TASK });
+
+      const res = await service.processCommit('c-1');
+
+      expect(res).toEqual(expect.objectContaining({ id: 'sug-old' }));
+      expect(aiService.analyze).not.toHaveBeenCalled();
+      expect(clickUpService.createTask).not.toHaveBeenCalled();
+    });
+
+    it('retries the ClickUp sync of a FAILED suggestion instead of re-analyzing', async () => {
+      const { prisma, aiService, service } = makeMocks();
+      prisma.commit = { findUnique: jest.fn().mockResolvedValue(commitRow()) };
+      prisma.taskSuggestion.findFirst = jest
+        .fn()
+        .mockResolvedValue({ id: 'sug-failed', status: SuggestionStatus.FAILED, action: ActionDecision.CREATE_TASK });
+      const syncSpy = jest.spyOn(service, 'executeClickUpSync').mockResolvedValue(undefined);
+
+      await service.processCommit('c-1');
+
+      expect(aiService.analyze).not.toHaveBeenCalled();
+      expect(syncSpy).toHaveBeenCalledWith('sug-failed', 'list-1', expect.objectContaining({ id: 'c-1' }));
+    });
+
+    it('skips unmonitored branches before calling ClickUp or the AI', async () => {
+      const { prisma, aiService, clickUpService, service } = makeMocks();
+      prisma.commit = { findUnique: jest.fn().mockResolvedValue(commitRow({ branch: 'feat/x' })) };
+      prisma.taskSuggestion.findFirst = jest.fn().mockResolvedValue(null);
+
+      const res = await service.processCommit('c-1');
+
+      expect(res).toBeNull();
+      expect(aiService.analyze).not.toHaveBeenCalled();
+      expect(clickUpService.getTasksInList).not.toHaveBeenCalled();
+    });
+
+    it('uses filterBranch (a PR base branch) instead of the commit branch', async () => {
+      const { prisma, aiService, decisionEngine, service } = makeMocks();
+      prisma.commit = { findUnique: jest.fn().mockResolvedValue(commitRow({ branch: 'feat/login' })) };
+      prisma.taskSuggestion.findFirst = jest.fn().mockResolvedValue(null);
+      prisma.taskSuggestion.create = jest.fn().mockResolvedValue({ id: 'sug-new' });
+      prisma.aIAnalysisResult = { create: jest.fn().mockResolvedValue({ id: 'an-1' }) };
+      aiService.analyze.mockResolvedValue({ affectedModules: [], confidenceScore: 0.9 });
+      decisionEngine.evaluate.mockReturnValue({ status: SuggestionStatus.PENDING_REVIEW });
+
+      await service.processCommit('c-1', { filterBranch: 'main' });
+
+      expect(aiService.analyze).toHaveBeenCalled();
+      expect(decisionEngine.evaluate).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'main');
+    });
+  });
+
+  describe('executeClickUpSync safety', () => {
+    it('does nothing for a suggestion that is already SYNCED', async () => {
+      const { prisma, clickUpService, service } = makeMocks();
+      prisma.taskSuggestion.findUnique.mockResolvedValue({
+        id: 'sug-3',
+        status: SuggestionStatus.SYNCED,
+        action: ActionDecision.CREATE_TASK,
+      });
+
+      await service.executeClickUpSync('sug-3', 'list-1');
+
+      expect(clickUpService.createTask).not.toHaveBeenCalled();
+      expect(clickUpService.addComment).not.toHaveBeenCalled();
+    });
+
+    it('sends the description as markdown and keeps the task SYNCED if the follow-up comment fails', async () => {
+      const { prisma, clickUpService, service } = makeMocks();
+      prisma.taskSuggestion.findUnique.mockResolvedValue({
+        id: 'sug-4',
+        repositoryId: 'repo-1',
+        status: SuggestionStatus.APPROVED,
+        action: ActionDecision.CREATE_TASK,
+        proposedTitle: 'Add login',
+        proposedDescription: '## Objective\nLogin',
+        commit: { sha: 'abcdef1234', message: 'feat: login', authorName: 'dev', repository: { id: 'repo-1' } },
+        analysis: { suggestedPriority: 'NORMAL', affectedModules: [] },
+      });
+      clickUpService.addComment.mockRejectedValue(new Error('ClickUp 500'));
+
+      await expect(service.executeClickUpSync('sug-4', 'list-1')).resolves.toBeUndefined();
+
+      const payload = clickUpService.createTask.mock.calls[0][1];
+      expect(payload.markdown_content).toContain('## Objective');
+      expect(payload.description).toBeUndefined();
+      const statuses = prisma.taskSuggestion.update.mock.calls.map((c: any) => c[0].data.status);
+      expect(statuses).toContain(SuggestionStatus.SYNCED);
+      expect(statuses).not.toContain(SuggestionStatus.FAILED);
+    });
+  });
 
   it('should post an activity comment when action is ADD_ACTIVITY and a recent task exists', async () => {
     const { prisma, clickUpService, service } = makeMocks();
