@@ -40,7 +40,8 @@ Ideal for trying out GCB or running it for personal/open-source repositories com
    - **Root Directory:** `backend`
    - **Runtime:** `Node`
    - **Build Command:** `npm install --include=dev && npx prisma generate && npm run build`
-   - **Start Command:** `npx prisma db push && node dist/main`
+   - **Start Command:** `npx prisma migrate deploy && node dist/main`
+     *(applies the committed migrations in `backend/prisma/migrations/` that the database hasn't had yet, then starts the server; see [Database Schema Changes](#database-schema-changes-prisma-migrations). Already running a service that used `prisma db push`? Follow the [one-time cut-over](#one-time-cut-over-for-a-database-created-with-prisma-db-push) first.)*
    - **Instance Type:** `Free`
 3. Add the following **Environment Variables**:
    ```env
@@ -136,6 +137,64 @@ Linking asks GitHub for `repo` and `admin:repo_hook` access. The token is stored
 The webhook URL is `WEBHOOK_BASE_URL`, else Render's own address (`RENDER_EXTERNAL_URL`, set automatically), else `APP_URL`, followed by `/api/webhooks/github`.
 
 `API_AUTH_TOKEN` keeps working as an admin key for scripts (`Authorization: Bearer …`). Once `GITHUB_OAUTH_CLIENT_ID` is set, the dashboard always requires a sign-in, even when `API_AUTH_TOKEN` is empty.
+
+---
+
+## Database Schema Changes (Prisma Migrations)
+
+The schema is versioned with Prisma Migrate. Every change to `backend/prisma/schema.prisma` comes with a migration in `backend/prisma/migrations/<timestamp>_<name>/migration.sql`, committed alongside it. At startup, `npx prisma migrate deploy` applies the migrations the database hasn't had yet. It never drops, resets or diffs the live database, so you never need `--accept-data-loss` on Render.
+
+`0_init` is the baseline: the whole schema as it was when migrations were introduced.
+
+### Changing the schema
+
+1. Start a local throwaway database. Never use Neon or another shared database here, because `migrate dev` may reset the database it points at:
+   ```bash
+   docker compose up -d postgres   # gcb_user / gcb_secret_password on localhost:5432
+   ```
+   Point `backend/.env` at it (`DATABASE_URL="postgresql://gcb_user:gcb_secret_password@localhost:5432/gcb_db?schema=public"`), or set `DATABASE_URL` in your shell for the commands below; a variable set in the shell takes precedence over `.env`.
+2. Edit `schema.prisma`, then create the migration:
+   ```bash
+   cd backend
+   npx prisma migrate dev --name add_user_slack_id
+   ```
+   This writes `prisma/migrations/<timestamp>_add_user_slack_id/migration.sql`, applies it locally and regenerates the client. Read the SQL. Prisma warns about anything that can fail on real data, for example adding a `@unique` constraint when existing rows could have duplicate values, or adding a required column without a default. Edit the SQL before you commit if needed, for example to backfill values first.
+3. Commit the schema change and the new migration folder together. Never edit or delete a migration that has already been deployed: add a new one instead.
+4. Push or merge to `main`. Render builds, then the start command runs `prisma migrate deploy`, which applies the new migration before the server starts. Check the deploy log for `All migrations have been successfully applied.` or `No pending migrations to apply.`
+
+`npm run prisma:status` (`prisma migrate status`) shows which migrations a database has had, for whichever `DATABASE_URL` is set.
+
+**If a migration fails on deploy:** `migrate deploy` stops, the new instance doesn't start, and the deploy fails. Prisma records the migration as failed and refuses to apply anything until you resolve it:
+1. Fix the cause. For example, remove the duplicate rows that blocked a unique index, or correct that migration's SQL and commit the fix. Editing the migration is allowed here only because it never completed.
+2. With `DATABASE_URL` set to the production database, run `npx prisma migrate resolve --rolled-back <migration_name>` if nothing from it was applied, or `--applied <migration_name>` if you finished it by hand.
+3. Redeploy.
+
+### One-time cut-over for a database created with `prisma db push`
+
+Use this procedure for a service whose start command was still `npx prisma db push && node dist/main` (every deployment set up before migrations existed). Its database already has every table, so `migrate deploy` would stop with `P3005: The database schema is not empty` until the database is marked as already having `0_init`. Run these steps once, from your machine, against the production database. Use Neon's **direct** connection string; the pooled one has `-pooler` in the host name.
+
+1. **Deploy the last `db push` version.** Make sure Render's last successful deploy is a commit whose `schema.prisma` is identical to the one in `0_init`, so the database already has exactly that schema.
+2. **Check that the database matches the baseline.** This only reads:
+   ```bash
+   cd backend
+   npx prisma migrate diff --from-url "<NEON_DIRECT_URL>" --to-schema-datamodel prisma/schema.prisma
+   ```
+   It must print `No difference detected.` If it lists changes, stop: the database and `0_init` disagree, so fix that first.
+3. **Baseline.** This creates the `_prisma_migrations` table and records `0_init` as applied without running it. Tables and data are left untouched:
+   ```powershell
+   $env:DATABASE_URL = "<NEON_DIRECT_URL>"
+   npx prisma migrate resolve --applied 0_init
+   npx prisma migrate status    # expect: Database schema is up to date!
+   Remove-Item Env:DATABASE_URL
+   ```
+   (In bash: `DATABASE_URL="<NEON_DIRECT_URL>" npx prisma migrate resolve --applied 0_init`.)
+4. **Switch the start command.** In Render → the backend service → **Settings** → **Start Command**, set:
+   ```
+   npx prisma migrate deploy && node dist/main
+   ```
+5. **Deploy** the commit that contains `prisma/migrations/`. The log should show `1 migration found in prisma/migrations` and `No pending migrations to apply.`
+
+Steps 3 and 4 are safe in either order relative to an old `db push` deploy: `db push` ignores the `_prisma_migrations` table. However, if `migrate deploy` runs before step 3, it fails with `P3005` and the deploy fails without changing anything; run step 3 and redeploy. Never go back to `db push` or `--accept-data-loss` on production after the cut-over.
 
 ---
 
@@ -244,7 +303,7 @@ services:
       dockerfile: ../Dockerfile.backend
     container_name: gcb-backend
     restart: always
-    command: sh -c "npx prisma db push && node dist/main"
+    command: sh -c "npx prisma migrate deploy && node dist/main"
     depends_on:
       postgres:
         condition: service_healthy
