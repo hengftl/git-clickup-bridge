@@ -108,11 +108,27 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(err);
+    let message = err;
+    try {
+      const parsed = JSON.parse(err);
+      const detail = Array.isArray(parsed?.message) ? parsed.message.join(', ') : parsed?.message;
+      if (detail) message = `${detail} (HTTP ${res.status})`;
+    } catch {
+      // Not JSON: keep the raw text
+    }
+    throw new Error(message || `Request failed (HTTP ${res.status})`);
   }
   authRequired = false;
   return res.json();
 }
+
+// Button handlers are async; without this, a failed request made the button look dead
+window.addEventListener('unhandledrejection', (event) => {
+  const reason: any = event.reason;
+  const message = reason?.message || String(reason || 'Unknown error');
+  console.error('Request failed:', reason);
+  alert(`Something went wrong: ${message}`);
+});
 
 // Initial Data Load
 async function init() {

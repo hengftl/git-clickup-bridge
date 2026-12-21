@@ -3,6 +3,7 @@ import { AppModule } from './app.module';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { assertEncryptionKeyConfigured } from './common/security/crypto.util';
+import { createCorsOriginCheck } from './common/security/cors.util';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -24,13 +25,9 @@ async function bootstrap() {
   const allowedOrigins = configuredOrigins.length > 0 ? configuredOrigins : defaultDevOrigins;
 
   app.enableCors({
-    origin: (origin, callback) => {
-      // Allow same-origin / server-to-server requests (e.g. GitHub webhooks, Vercel rewrites, curl)
-      if (!origin || allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error(`Origin ${origin} not allowed by CORS`), false);
-    },
+    // Listed origins get CORS headers; others get none (the browser then blocks cross-origin
+    // reads) but the request isn't failed, so proxied same-origin requests keep working.
+    origin: createCorsOriginCheck(allowedOrigins),
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
   });
