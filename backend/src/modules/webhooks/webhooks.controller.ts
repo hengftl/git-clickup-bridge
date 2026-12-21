@@ -10,6 +10,7 @@ import {
   Logger,
   Req,
   Optional,
+  InternalServerErrorException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
@@ -69,9 +70,17 @@ export class WebhooksController {
 
     // 3. Signature Verification (per-repo secret, falling back to global GITHUB_WEBHOOK_SECRET)
     const fallbackGlobalSecret = process.env.GITHUB_WEBHOOK_SECRET?.trim();
-    const expectedSecret = repo?.webhookSecret
-      ? decryptSecret(repo.webhookSecret)
-      : fallbackGlobalSecret;
+    let expectedSecret: string | undefined;
+    try {
+      expectedSecret = repo?.webhookSecret ? decryptSecret(repo.webhookSecret) : fallbackGlobalSecret;
+    } catch (err: any) {
+      this.logger.error(
+        `Webhook secret for ${repoFullName} can't be decrypted: ${err.message} Register the repository again with its webhook secret.`,
+      );
+      throw new InternalServerErrorException(
+        'The webhook secret saved for this repository cannot be decrypted (ENCRYPTION_KEY changed). Register the repository again with its webhook secret.',
+      );
+    }
 
     if (expectedSecret) {
       const rawBody = (req as any).rawBody || JSON.stringify(payload);

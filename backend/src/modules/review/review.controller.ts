@@ -9,6 +9,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  BadGatewayException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
@@ -117,8 +118,13 @@ export class ReviewController {
       );
     }
 
-    // Execute sync
-    await this.syncDispatcher.executeClickUpSync(suggestion.id, targetListId);
+    // Execute sync. On failure the suggestion is marked FAILED (and can be approved again);
+    // pass the reason on instead of a bare "Internal server error".
+    try {
+      await this.syncDispatcher.executeClickUpSync(suggestion.id, targetListId);
+    } catch (err: any) {
+      throw new BadGatewayException(`ClickUp sync failed: ${err?.message || 'unknown error'}`);
+    }
 
     return this.prisma.taskSuggestion.findUnique({
       where: { id },

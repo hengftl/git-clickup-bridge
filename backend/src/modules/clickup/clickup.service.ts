@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
-import { decryptSecret } from '../../common/security/crypto.util';
+import { decryptSecret, SecretDecryptionError } from '../../common/security/crypto.util';
 
 export interface ClickUpTaskPayload {
   name: string;
@@ -50,7 +50,16 @@ export class ClickUpService {
       where: { provider: 'clickup' },
     });
     if (integration && integration.isActive) {
-      return decryptSecret(integration.encryptedKey);
+      try {
+        return decryptSecret(integration.encryptedKey);
+      } catch (err) {
+        if (err instanceof SecretDecryptionError) {
+          throw new Error(
+            'The saved ClickUp API token can no longer be decrypted (ENCRYPTION_KEY changed since it was saved). Enter the token again on the ClickUp page, or set CLICKUP_API_TOKEN on the server.',
+          );
+        }
+        throw err;
+      }
     }
 
     throw new Error('ClickUp API token is not configured. Please set CLICKUP_API_TOKEN in .env or configure in UI.');

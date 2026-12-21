@@ -545,6 +545,10 @@ function renderReview(): string {
                 <a href="${sanitizeExternalUrl(s.clickupTaskUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 bg-slate-900 text-brand-400 hover:text-white rounded border border-slate-800 font-semibold">
                   View ClickUp Task ↗
                 </a>
+              ` : s.status === 'FAILED' ? `
+                <button data-approve="${escapeHtml(s.id)}" class="px-2.5 py-1 bg-slate-900 text-amber-400 hover:text-white rounded border border-slate-800 font-semibold">
+                  Retry sync ↻
+                </button>
               ` : ''}
             </div>
           `).join('')}

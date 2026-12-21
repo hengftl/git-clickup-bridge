@@ -4,6 +4,7 @@ import {
   verifyGithubSignature,
   assertEncryptionKeyConfigured,
   safeCompareStrings,
+  SecretDecryptionError,
 } from '../src/common/security/crypto.util';
 import { redactSensitiveData } from '../src/common/security/redact.util';
 import {
@@ -22,6 +23,12 @@ describe('Security Utilities', () => {
 
     const decrypted = decryptSecret(encrypted);
     expect(decrypted).toBe(plainToken);
+  });
+
+  it('should report a clear error when a secret was encrypted with a different key', () => {
+    const encrypted = encryptSecret('pk_123_secret', 'old_key_used_before_the_change');
+    expect(() => decryptSecret(encrypted, 'new_production_key_after_change')).toThrow(SecretDecryptionError);
+    expect(() => decryptSecret(encrypted, 'new_production_key_after_change')).toThrow(/ENCRYPTION_KEY/);
   });
 
   it('should redact sensitive API tokens and credentials from code snippets', () => {

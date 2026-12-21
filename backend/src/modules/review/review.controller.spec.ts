@@ -31,6 +31,16 @@ describe('ReviewController.approveSuggestion', () => {
     expect(syncDispatcher.executeClickUpSync).toHaveBeenCalledWith('sug-1', 'list-1');
   });
 
+  it('passes the ClickUp failure reason on instead of a bare 500', async () => {
+    const { syncDispatcher, controller } = makeController(SuggestionStatus.FAILED, 1);
+    syncDispatcher.executeClickUpSync.mockRejectedValue(new Error('ClickUp API Error 401: Token invalid'));
+
+    await expect(controller.approveSuggestion('sug-1', {} as any)).rejects.toMatchObject({
+      status: 502,
+      message: 'ClickUp sync failed: ClickUp API Error 401: Token invalid',
+    });
+  });
+
   it('refuses to approve an already synced suggestion (no duplicate task)', async () => {
     const { syncDispatcher, controller } = makeController(SuggestionStatus.SYNCED, 0);
     await expect(controller.approveSuggestion('sug-1', {} as any)).rejects.toBeInstanceOf(ConflictException);

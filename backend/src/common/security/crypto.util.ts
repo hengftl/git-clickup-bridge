@@ -54,9 +54,24 @@ export function decryptSecret(encryptedPayload: string, secretKey?: string): str
   const decipher = crypto.createDecipheriv(ALGORITHM, getKey(secretKey), iv);
   decipher.setAuthTag(authTag);
 
-  let decrypted = decipher.update(encryptedHex, 'hex', 'utf8');
-  decrypted += decipher.final('utf8');
-  return decrypted;
+  try {
+    let decrypted = decipher.update(encryptedHex, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+    return decrypted;
+  } catch {
+    // AES-GCM reports a wrong key as "Unsupported state or unable to authenticate data"
+    throw new SecretDecryptionError();
+  }
+}
+
+/** A stored secret can't be decrypted, almost always because ENCRYPTION_KEY changed since it was saved. */
+export class SecretDecryptionError extends Error {
+  constructor() {
+    super(
+      'A stored secret could not be decrypted. ENCRYPTION_KEY has probably changed since it was saved; enter the secret again.',
+    );
+    this.name = 'SecretDecryptionError';
+  }
 }
 
 export function verifyGithubSignature(
