@@ -102,6 +102,105 @@ describe('SyncDispatcherService', () => {
     });
   });
 
+  describe('commits that reference a ClickUp task', () => {
+    const linkedTask = {
+      id: '86b2x1y3z',
+      name: 'Rotate refresh tokens',
+      url: 'https://app.clickup.com/t/86b2x1y3z',
+      listId: 'list-9',
+    };
+
+    const setup = (message: string, config: any = { targetListId: 'list-1', branchFilters: ['main'] }) => {
+      const ctx = makeMocks();
+      ctx.prisma.commit = {
+        findUnique: jest.fn().mockResolvedValue(
+          commitRow({ message, repository: { id: 'repo-1', fullName: 'acme/app', config } }),
+        ),
+      };
+      ctx.prisma.taskSuggestion.findFirst = jest.fn().mockResolvedValue(null);
+      ctx.prisma.taskSuggestion.create = jest
+        .fn()
+        .mockImplementation(({ data }) => Promise.resolve({ id: 'sug-linked', ...data }));
+      ctx.clickUpService.getTask = jest.fn();
+      const syncSpy = jest.spyOn(ctx.service, 'executeClickUpSync').mockResolvedValue(undefined);
+      return { ...ctx, syncSpy };
+    };
+
+    it('updates the referenced task directly, without calling the AI', async () => {
+      const { service, aiService, clickUpService, prisma, syncSpy } = setup('fix(auth): rotate tokens CU-86b2x1y3z');
+      clickUpService.getTask.mockResolvedValue(linkedTask);
+
+      await service.processCommit('c-1');
+
+      expect(aiService.analyze).not.toHaveBeenCalled();
+      expect(clickUpService.getTask).toHaveBeenCalledWith('86b2x1y3z');
+      const data = prisma.taskSuggestion.create.mock.calls[0][0].data;
+      expect(data).toEqual(
+        expect.objectContaining({
+          action: ActionDecision.UPDATE_TASK,
+          status: SuggestionStatus.APPROVED,
+          targetClickUpTaskId: '86b2x1y3z',
+          proposedTitle: 'Rotate refresh tokens',
+          confidenceScore: 1,
+        }),
+      );
+      expect(syncSpy).toHaveBeenCalledWith('sug-linked', 'list-1', expect.objectContaining({ id: 'c-1' }));
+    });
+
+    it('works without a target list (updating needs none)', async () => {
+      const { service, clickUpService, syncSpy } = setup('CU-86b2x1y3z wip', { branchFilters: ['main'] });
+      clickUpService.getTask.mockResolvedValue(linkedTask);
+
+      await service.processCommit('c-1');
+
+      expect(syncSpy).toHaveBeenCalledWith('sug-linked', 'list-9', expect.anything());
+    });
+
+    it('waits for review in REVIEW mode', async () => {
+      const { service, clickUpService, prisma, syncSpy } = setup('CU-86b2x1y3z wip', {
+        targetListId: 'list-1',
+        branchFilters: ['main'],
+        operatingMode: 'REVIEW',
+      });
+      clickUpService.getTask.mockResolvedValue(linkedTask);
+
+      await service.processCommit('c-1');
+
+      expect(prisma.taskSuggestion.create.mock.calls[0][0].data.status).toBe(SuggestionStatus.PENDING_REVIEW);
+      expect(syncSpy).not.toHaveBeenCalled();
+    });
+
+    it('uses the first reference that exists, skipping inaccessible ones', async () => {
+      const { service, clickUpService, prisma } = setup('CU-gone12345 then CU-86b2x1y3z');
+      clickUpService.getTask.mockResolvedValueOnce(null).mockResolvedValueOnce(linkedTask);
+
+      await service.processCommit('c-1');
+
+      expect(clickUpService.getTask).toHaveBeenCalledTimes(2);
+      expect(prisma.taskSuggestion.create.mock.calls[0][0].data.targetClickUpTaskId).toBe('86b2x1y3z');
+    });
+
+    it('falls back to AI analysis when no referenced task is accessible', async () => {
+      const { service, clickUpService, aiService, decisionEngine, prisma } = setup('CU-gone12345 typo');
+      clickUpService.getTask.mockResolvedValue(null);
+      prisma.aIAnalysisResult = { create: jest.fn().mockResolvedValue({ id: 'an-1' }) };
+      aiService.analyze.mockResolvedValue({ affectedModules: [], confidenceScore: 0.9 });
+      decisionEngine.evaluate.mockReturnValue({ status: SuggestionStatus.PENDING_REVIEW });
+
+      await service.processCommit('c-1');
+
+      expect(aiService.analyze).toHaveBeenCalled();
+    });
+
+    it('fails (so the webhook is retried) when ClickUp itself is down', async () => {
+      const { service, clickUpService, aiService } = setup('CU-86b2x1y3z wip');
+      clickUpService.getTask.mockRejectedValue(new Error('ClickUp API Error 503: unavailable'));
+
+      await expect(service.processCommit('c-1')).rejects.toThrow(/503/);
+      expect(aiService.analyze).not.toHaveBeenCalled();
+    });
+  });
+
   describe('executeClickUpSync safety', () => {
     it('does nothing for a suggestion that is already SYNCED', async () => {
       const { prisma, clickUpService, service } = makeMocks();

@@ -27,9 +27,10 @@ Developers focus on coding without spending time manually logging tasks, while e
    - [OpenAI API Key (Optional)](#2-openai-api-key-optional)
 6. [Configuring GitHub Webhooks](#-configuring-github-webhooks)
 7. [Operating Modes: Automatic vs. Review](#-operating-modes-automatic-vs-review)
-8. [Free Hosting ($0/mo) & Production Deployment](#-free-hosting-0mo--production-deployment)
-9. [Architecture Overview](#-architecture-overview)
-10. [Contributing & License](#-contributing--license)
+8. [Linking Commits to ClickUp Tasks](#-linking-commits-to-clickup-tasks)
+9. [Free Hosting ($0/mo) & Production Deployment](#-free-hosting-0mo--production-deployment)
+10. [Architecture Overview](#-architecture-overview)
+11. [Contributing & License](#-contributing--license)
 
 ---
 
@@ -175,6 +176,25 @@ You can customize how GCB behaves per repository:
 | **REVIEW** | AI generates the task proposal, objective, and description, but holds it in the **Task Review Center** for 1-click human approval. | Client projects, large teams, QA staging branches. |
 
 You can switch modes anytime from the **📦 Repositories** dashboard.
+
+---
+
+## 🔗 Linking Commits to ClickUp Tasks
+
+Mention a ClickUp task in a commit message (or a pull request's title or description) and GCB posts the commit to **that task** as a comment, instead of asking the AI to guess:
+
+```bash
+git commit -m "fix(auth): rotate refresh tokens CU-86b2x1y3z"
+git commit -m "Add rate limiting (https://app.clickup.com/t/86b2x1y3z)"
+```
+
+- **Formats:** `CU-<task id>` (any letter case) or a task link `https://app.clickup.com/t/<task id>`. The task ID is at the end of the task's URL in ClickUp.
+- **No AI call:** the comment lists the commit message and the changed files, so it costs no AI quota and is never wrong about which task it belongs to.
+- **Modes:** in AUTOMATIC mode the comment is posted right away; in REVIEW mode it waits in the Task Review Center like any other suggestion.
+- **No list needed:** updating an existing task works even if the repository has no target list.
+- **Several references:** the first task that exists and your ClickUp token can access is updated.
+- **Not found:** if no referenced task is accessible (wrong ID, or another workspace), the commit goes through normal AI analysis instead.
+- **Not supported:** custom task IDs such as `DEV-123`, and `#abc123`, because `#12` already means a GitHub issue or pull request.
 
 ---
 

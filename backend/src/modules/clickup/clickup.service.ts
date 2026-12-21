@@ -13,6 +13,24 @@ export interface ClickUpTaskPayload {
   tags?: string[];
 }
 
+export interface ClickUpTaskSummary {
+  id: string;
+  name: string;
+  url: string;
+  status?: string;
+  listId?: string;
+}
+
+export class ClickUpApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(`ClickUp API Error ${status}: ${body}`);
+    this.name = 'ClickUpApiError';
+  }
+}
+
 /**
  * ClickUp's `comment_text` field is plain text, so markdown such as `## heading`,
  * `**bold**` or `[label](url)` would show up literally. Convert it to readable plain text.
@@ -82,10 +100,34 @@ export class ClickUpService {
     if (!res.ok) {
       const errText = await res.text();
       this.logger.error(`ClickUp API error [${res.status}] ${endpoint}: ${errText}`);
-      throw new Error(`ClickUp API Error ${res.status}: ${errText}`);
+      throw new ClickUpApiError(res.status, errText);
     }
 
     return res.json() as Promise<T>;
+  }
+
+  /**
+   * A task by its ClickUp ID, or null when it doesn't exist or this token can't see it.
+   * Other failures (rate limit, ClickUp down, network) throw, so callers can retry later
+   * instead of treating a real task as missing.
+   */
+  async getTask(taskId: string): Promise<ClickUpTaskSummary | null> {
+    try {
+      const t = await this.request<any>(`/task/${encodeURIComponent(taskId)}`);
+      return {
+        id: t.id,
+        name: t.name,
+        url: t.url || `https://app.clickup.com/t/${t.id}`,
+        status: t.status?.status,
+        listId: t.list?.id,
+      };
+    } catch (err) {
+      // ClickUp answers 401 "Team not authorized" for tasks in workspaces this token can't access
+      if (err instanceof ClickUpApiError && [400, 401, 403, 404].includes(err.status)) {
+        return null;
+      }
+      throw err;
+    }
   }
 
   async verifyAuth(): Promise<{ authenticated: boolean; user?: any }> {

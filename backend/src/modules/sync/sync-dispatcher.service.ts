@@ -3,7 +3,34 @@ import { PrismaService } from '../../database/prisma.service';
 import { ClickUpService } from '../clickup/clickup.service';
 import { AIService } from '../ai/ai.service';
 import { DecisionEngineService, isBranchMonitored } from '../decision/decision-engine.service';
-import { ActionDecision, SuggestionStatus } from '@prisma/client';
+import { ActionDecision, OperatingMode, SuggestionStatus } from '@prisma/client';
+import { ClickUpTaskSummary } from '../clickup/clickup.service';
+import { extractClickUpTaskIds } from './task-references';
+
+const MAX_LISTED_FILES = 15;
+
+/** Comment body for a commit that references a task: what was committed, no AI prose. */
+export function formatLinkedCommitDescription(commit: {
+  message: string;
+  changedFiles?: string[];
+  additions?: number;
+  deletions?: number;
+}): string {
+  const [subject, ...rest] = (commit.message || '').split('\n');
+  const body = rest.join('\n').trim();
+  const files = commit.changedFiles || [];
+
+  const parts = [`**${subject.trim()}**`];
+  if (body) parts.push(body);
+  if (files.length > 0) {
+    const listed = files.slice(0, MAX_LISTED_FILES).map((f) => `- \`${f}\``);
+    if (files.length > MAX_LISTED_FILES) listed.push(`- …and ${files.length - MAX_LISTED_FILES} more`);
+    parts.push(
+      `Changed ${files.length} file(s) (+${commit.additions ?? 0} / -${commit.deletions ?? 0}):\n${listed.join('\n')}`,
+    );
+  }
+  return parts.join('\n\n');
+}
 
 export interface ProcessCommitOptions {
   /**
@@ -73,12 +100,12 @@ export class SyncDispatcherService {
       if (
         existingSuggestion.status === SuggestionStatus.FAILED &&
         existingSuggestion.action !== ActionDecision.IGNORE &&
-        config?.targetListId
+        (config?.targetListId || existingSuggestion.targetClickUpTaskId)
       ) {
         this.logger.log(
           `Commit ${commit.sha.slice(0, 7)} has a FAILED suggestion ${existingSuggestion.id}; retrying ClickUp sync.`,
         );
-        await this.executeClickUpSync(existingSuggestion.id, config.targetListId, commit);
+        await this.executeClickUpSync(existingSuggestion.id, config?.targetListId || '', commit);
       } else {
         this.logger.log(
           `Commit ${commit.sha.slice(0, 7)} already has suggestion ${existingSuggestion.id} (${existingSuggestion.status}). Skipping.`,
@@ -94,6 +121,11 @@ export class SyncDispatcherService {
       );
       return null;
     }
+
+    // 0c. The commit names a ClickUp task (CU-<id> or a task link): update that task directly.
+    // An explicit reference beats any AI guess, and needs no AI call at all.
+    const linkedSuggestion = await this.processLinkedTask(commit, config);
+    if (linkedSuggestion) return linkedSuggestion;
 
     // 1. Gather existing tasks in the target ClickUp list for contextual duplicate prevention
     let existingTasks: Array<{ id: string; title: string; status?: string }> = [];
@@ -180,6 +212,62 @@ export class SyncDispatcherService {
   }
 
   /**
+   * If the commit references a ClickUp task that exists and this token can see, create an
+   * UPDATE_TASK suggestion for it (synced right away unless the repo is in REVIEW mode) and
+   * return it. Returns null when there's no usable reference, so the AI flow runs instead.
+   */
+  private async processLinkedTask(commit: any, config: any) {
+    const shortSha = commit.sha.slice(0, 7);
+    const referencedIds = extractClickUpTaskIds(commit.message);
+    if (referencedIds.length === 0) return null;
+
+    // Only the first reference that resolves is updated. getTask throws when ClickUp itself
+    // fails (not for a missing task), so the webhook is retried rather than mis-processed.
+    let task: ClickUpTaskSummary | null = null;
+    for (const id of referencedIds) {
+      task = await this.clickUpService.getTask(id);
+      if (task) break;
+      this.logger.warn(
+        `Commit ${shortSha} references ClickUp task ${id}, which doesn't exist or isn't accessible with this token.`,
+      );
+    }
+    if (!task) {
+      this.logger.log(`No referenced ClickUp task of ${shortSha} is accessible; falling back to AI analysis.`);
+      return null;
+    }
+
+    const ignored = referencedIds.filter((id) => id !== task!.id.toLowerCase());
+    if (ignored.length > 0) {
+      this.logger.log(`Commit ${shortSha} updates task ${task.id}; other references not updated: ${ignored.join(', ')}.`);
+    }
+
+    const inReview = config?.operatingMode === OperatingMode.REVIEW;
+    const suggestion = await this.prisma.taskSuggestion.create({
+      data: {
+        repositoryId: commit.repository.id,
+        commitId: commit.id,
+        action: ActionDecision.UPDATE_TASK,
+        status: inReview ? SuggestionStatus.PENDING_REVIEW : SuggestionStatus.APPROVED,
+        proposedTitle: task.name,
+        proposedDescription: formatLinkedCommitDescription(commit),
+        targetClickUpTaskId: task.id,
+        confidenceScore: 1,
+        decisionReason:
+          `Commit references ClickUp task ${task.id} ("${task.name}") directly, so no AI analysis was needed.` +
+          (inReview ? ' Repository is in REVIEW mode: approve to post the update.' : ''),
+      },
+    });
+
+    if (inReview) {
+      this.logger.log(`Linked update for task ${task.id} from ${shortSha} is waiting for review.`);
+    } else {
+      // Updating an existing task needs no target list
+      await this.executeClickUpSync(suggestion.id, config?.targetListId || task.listId || '', commit);
+    }
+    return suggestion;
+  }
+
+  /**
    * Execute actual ClickUp task creation, update, or activity comment
    */
   async executeClickUpSync(suggestionId: string, listId: string, commitParam?: any) {
@@ -236,7 +324,7 @@ export class SyncDispatcherService {
         if (commit?.sha) {
           await this.prisma.clickUpTask.updateMany({
             where: { clickUpId: targetTaskId },
-            data: { lastSyncedAt: new Date() },
+            data: { lastSyncedAt: new Date(), linkedCommitShas: { push: commit.sha } },
           });
         }
 

@@ -14,7 +14,7 @@ import {
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
 import { SyncDispatcherService } from '../sync/sync-dispatcher.service';
-import { SuggestionStatus } from '@prisma/client';
+import { ActionDecision, SuggestionStatus } from '@prisma/client';
 import {
   ApproveSuggestionDto,
   RejectSuggestionDto,
@@ -98,8 +98,12 @@ export class ReviewController {
     });
     if (!suggestion) throw new NotFoundException('Suggestion not found');
 
-    const targetListId = body?.listId || suggestion.repository.config?.targetListId;
-    if (!targetListId) {
+    // A list is only needed to create a task; an update or comment goes to an existing one
+    const updatesExistingTask =
+      Boolean(suggestion.targetClickUpTaskId) &&
+      (suggestion.action === ActionDecision.UPDATE_TASK || suggestion.action === ActionDecision.ADD_ACTIVITY);
+    const targetListId = body?.listId || suggestion.repository.config?.targetListId || '';
+    if (!targetListId && !updatesExistingTask) {
       throw new BadRequestException('Target ClickUp List ID is required for synchronization.');
     }
 
