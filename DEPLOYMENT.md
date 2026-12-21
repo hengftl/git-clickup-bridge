@@ -303,7 +303,7 @@ services:
       dockerfile: ../Dockerfile.backend
     container_name: gcb-backend
     restart: always
-    command: sh -c "npx prisma migrate deploy && node dist/main"
+    # The image applies pending Prisma migrations before starting (see Dockerfile.backend).
     depends_on:
       postgres:
         condition: service_healthy

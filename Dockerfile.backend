@@ -27,11 +27,14 @@ ENV NODE_ENV=production
 COPY package*.json ./
 COPY prisma ./prisma/
 
-RUN npm ci --only=production
-RUN npx prisma generate
+# The Prisma CLI is a production dependency, so `migrate deploy` below uses the
+# version pinned in package-lock.json instead of downloading the latest one.
+RUN npm ci --omit=dev
+RUN npx --no prisma generate
 
 COPY --from=builder /app/dist ./dist
 
 EXPOSE 3000
 
-CMD ["node", "dist/main"]
+# Apply pending migrations from prisma/migrations, then start the server.
+CMD ["sh", "-c", "npx --no prisma migrate deploy && exec node dist/main"]
