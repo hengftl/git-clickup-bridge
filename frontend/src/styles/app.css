@@ -668,8 +668,13 @@ code {
   transition: background 0.14s ease, color 0.14s ease;
 }
 
-.segmented button:hover {
+.segmented button:hover:not(:disabled) {
   color: var(--text);
+}
+
+.segmented button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .segmented button.active {
@@ -702,6 +707,19 @@ code {
 .input::placeholder,
 .textarea::placeholder {
   color: var(--text-muted);
+}
+
+.select-sm {
+  width: auto;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+}
+
+.select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .textarea {
@@ -1079,6 +1097,11 @@ code {
   border: 1px solid var(--border);
   font-size: 12.5px;
   color: var(--text-secondary);
+}
+
+.review-mode-list {
+  max-height: 296px;
+  overflow-y: auto;
 }
 
 /* Tables */

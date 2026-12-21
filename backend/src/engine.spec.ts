@@ -152,6 +152,19 @@ describe('Intelligent Decision Engine', () => {
     expect(res.status).toBe(SuggestionStatus.PENDING_REVIEW);
   });
 
+  it('should auto-approve low confidence commits in AUTOMATIC mode when threshold is 0', () => {
+    const config: any = {
+      operatingMode: OperatingMode.AUTOMATIC,
+      autoApproveMinScore: 0,
+      branchFilters: ['main'],
+      targetListId: 'list-1',
+    };
+
+    const lowConfidenceOutput = { ...baseAiOutput, confidenceScore: 0.55 };
+    const res = engine.evaluate(lowConfidenceOutput, config, 'main');
+    expect(res.status).toBe(SuggestionStatus.APPROVED);
+  });
+
   it('should ignore unmonitored branches based on branchFilters', () => {
     const config: any = {
       operatingMode: OperatingMode.AUTOMATIC,

@@ -36,9 +36,16 @@ const REPO_PUBLIC_SELECT = {
   fullName: true,
   name: true,
   owner: true,
+  addedById: true,
   isActive: true,
   createdAt: true,
   updatedAt: true,
+};
+
+const REPO_CONFIG_SUMMARY_SELECT = {
+  operatingMode: true,
+  targetListId: true,
+  autoApproveMinScore: true,
 };
 
 @ApiTags('Task Review')
@@ -68,7 +75,12 @@ export class ReviewController {
     return this.prisma.taskSuggestion.findMany({
       where,
       include: {
-        repository: { select: REPO_PUBLIC_SELECT },
+        repository: {
+          select: {
+            ...REPO_PUBLIC_SELECT,
+            config: { select: REPO_CONFIG_SUMMARY_SELECT },
+          },
+        },
         commit: true,
         analysis: true,
       },
@@ -177,6 +189,75 @@ export class ReviewController {
       where: { id },
       include: { syncLogs: true },
     });
+  }
+
+  @ApiOperation({ summary: 'Approve and sync all pending suggestions for a repository' })
+  @MinRole(Role.DEVELOPER)
+  @Post('repositories/:repoId/approve-pending')
+  async approvePendingForRepository(@Param('repoId') repoId: string, @Req() req?: any) {
+    const repo = await this.prisma.repository.findUnique({
+      where: { id: repoId },
+      include: { config: true },
+    });
+    if (!repo) throw new NotFoundException(`Repository ${repoId} not found`);
+
+    const pending = await this.prisma.taskSuggestion.findMany({
+      where: {
+        repositoryId: repoId,
+        status: SuggestionStatus.PENDING_REVIEW,
+        action: { not: ActionDecision.IGNORE },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const configuredListId = repo.config?.targetListId || '';
+    const reviewer = reviewerName(req);
+
+    let synced = 0;
+    let failed = 0;
+    let skipped = 0;
+    const errors: Array<{ suggestionId: string; title: string; error: string }> = [];
+
+    for (const suggestion of pending) {
+      const updatesExistingTask =
+        Boolean(suggestion.targetClickUpTaskId) &&
+        (suggestion.action === ActionDecision.UPDATE_TASK || suggestion.action === ActionDecision.ADD_ACTIVITY);
+
+      if (!configuredListId && !updatesExistingTask) {
+        skipped += 1;
+        continue;
+      }
+
+      const claimed = await this.prisma.taskSuggestion.updateMany({
+        where: {
+          id: suggestion.id,
+          status: SuggestionStatus.PENDING_REVIEW,
+        },
+        data: { status: SuggestionStatus.APPROVED, reviewedBy: reviewer },
+      });
+      if (claimed.count === 0) continue;
+
+      try {
+        await this.syncDispatcher.executeClickUpSync(suggestion.id, configuredListId);
+        synced += 1;
+      } catch (err: any) {
+        failed += 1;
+        errors.push({
+          suggestionId: suggestion.id,
+          title: suggestion.proposedTitle,
+          error: err?.message || 'unknown error',
+        });
+      }
+    }
+
+    return {
+      repositoryId: repoId,
+      total: pending.length,
+      synced,
+      failed,
+      skipped,
+      errors,
+    };
   }
 
   @ApiOperation({ summary: 'Reject suggestion' })

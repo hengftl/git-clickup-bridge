@@ -10,6 +10,7 @@ import type {
   GitHubRepo,
   LinkedAccount,
   Repository,
+  RepositoryConfig,
   Suggestion,
   SyncLog,
   SystemSettings,
@@ -36,6 +37,7 @@ export interface AppState {
   // Cached domain data (lazy loaded per view)
   stats: DashboardStats | null;
   repositories: Repository[] | null;
+  reviewRepos: Repository[] | null;
   suggestions: Suggestion[] | null;
   syncLogs: SyncLog[] | null;
   webhookLogs: WebhookLog[] | null;
@@ -47,6 +49,7 @@ export interface AppState {
   repoScope: 'all' | 'mine';
   reviewScope: 'all' | 'mine';
   repoSearch: string;
+  reviewRepoSearch: string;
   logsTab: 'sync' | 'webhooks';
   logsFilter: 'ALL' | 'SUCCESS' | 'FAILED';
 
@@ -80,6 +83,7 @@ export const state: AppState = {
 
   stats: null,
   repositories: null,
+  reviewRepos: null,
   suggestions: null,
   syncLogs: null,
   webhookLogs: null,
@@ -90,6 +94,7 @@ export const state: AppState = {
   repoScope: 'all',
   reviewScope: 'all',
   repoSearch: '',
+  reviewRepoSearch: '',
   logsTab: 'sync',
   logsFilter: 'ALL',
 
@@ -136,6 +141,20 @@ export async function loadRepositories() {
   state.repositories = await fetchJson<Repository[]>(
     `/repositories${state.repoScope === 'mine' ? '?mine=true' : ''}`,
   );
+}
+
+export async function loadReviewRepositories() {
+  state.reviewRepos = await fetchJson<Repository[]>(
+    `/repositories${state.reviewScope === 'mine' ? '?mine=true' : ''}`,
+  );
+}
+
+export function syncRepoConfigInState(repoId: string, config: RepositoryConfig) {
+  for (const list of [state.repositories, state.reviewRepos]) {
+    if (!list) continue;
+    const found = list.find((r) => r.id === repoId);
+    if (found) found.config = config;
+  }
 }
 
 export async function loadSuggestions() {
@@ -189,9 +208,10 @@ export async function loadTabData(tab: TabId, force = false): Promise<void> {
         ]);
         break;
       case 'review':
-        if (force || !state.suggestions) {
-          await loadSuggestions();
-        }
+        await Promise.all([
+          force || !state.suggestions ? loadSuggestions() : Promise.resolve(),
+          force || !state.reviewRepos ? loadReviewRepositories() : Promise.resolve(),
+        ]);
         break;
       case 'clickup':
         if (force || !state.settings) {

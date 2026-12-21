@@ -85,6 +85,7 @@ export interface Repository {
 
 export interface Suggestion {
   id: string;
+  repositoryId?: string;
   proposedTitle: string;
   proposedDescription: string;
   action: string;
@@ -96,13 +97,31 @@ export interface Suggestion {
   reviewNotes?: string | null;
   reviewedBy?: string | null;
   createdAt?: string;
-  repository?: { fullName: string };
+  repository?: {
+    id?: string;
+    fullName: string;
+    addedById?: string | null;
+    config?: {
+      operatingMode: 'AUTOMATIC' | 'REVIEW' | string;
+      targetListId?: string | null;
+      autoApproveMinScore?: number;
+    } | null;
+  };
   commit?: { sha: string; message: string; branch: string; authorName: string };
   analysis?: {
     category: string;
     suggestedPriority: string;
     affectedModules: string[];
   };
+}
+
+export interface BulkApproveResult {
+  repositoryId: string;
+  total: number;
+  synced: number;
+  failed: number;
+  skipped: number;
+  errors: Array<{ suggestionId: string; title: string; error: string }>;
 }
 
 export interface LinkedAccount {

@@ -66,6 +66,7 @@ function openAddRepoModal(ctx: ViewContext) {
           }),
         });
         await loadRepositories();
+        state.reviewRepos = null;
         showToast(`Registered ${fullName}.`, 'success');
         ctx.rerender();
       } catch (err: any) {
@@ -88,13 +89,13 @@ function openConfigModal(repo: Repository, ctx: ViewContext) {
     submitLabel: 'Save Configuration',
     bodyHtml: `
       <div class="field">
-        <label class="field-label">Operating Mode</label>
+        <label class="field-label">Approve & Sync Mode</label>
         <div class="segmented" style="width:100%">
-          <button type="button" data-mode-pick="AUTOMATIC" class="${currentMode === 'AUTOMATIC' ? 'active' : ''}" style="flex:1">Automatic</button>
-          <button type="button" data-mode-pick="REVIEW" class="${currentMode === 'REVIEW' ? 'active' : ''}" style="flex:1">Review Queue</button>
+          <button type="button" data-mode-pick="AUTOMATIC" class="${currentMode === 'AUTOMATIC' ? 'active' : ''}" style="flex:1">Auto</button>
+          <button type="button" data-mode-pick="REVIEW" class="${currentMode === 'REVIEW' ? 'active' : ''}" style="flex:1">Manual Review</button>
         </div>
         <input type="hidden" name="operatingMode" value="${currentMode}" />
-        <span class="field-hint">Automatic syncs confident tasks immediately; Review holds suggestions for approval.</span>
+        <span class="field-hint">Auto approves & syncs commits immediately; Manual Review holds suggestions in Task Review Center.</span>
       </div>
 
       <div class="field">
@@ -108,7 +109,8 @@ function openConfigModal(repo: Repository, ctx: ViewContext) {
           <label class="field-label" for="cfg-confidence">Auto-Approve Confidence Threshold</label>
           <strong id="cfg-confidence-val" class="mono" style="font-size:12px">${currentScore}%</strong>
         </div>
-        <input id="cfg-confidence" name="autoApproveMinScore" type="range" min="50" max="100" step="5" value="${currentScore}" />
+        <input id="cfg-confidence" name="autoApproveMinScore" type="range" min="0" max="100" step="5" value="${currentScore}" />
+        <span class="field-hint">Set to 0% to auto-sync all non-ignored commits without review.</span>
       </div>
 
       <div class="field">
@@ -146,7 +148,8 @@ function openConfigModal(repo: Repository, ctx: ViewContext) {
     onSubmit: async (fd) => {
       const operatingMode = fd.get('operatingMode') === 'REVIEW' ? 'REVIEW' : 'AUTOMATIC';
       const targetListId = String(fd.get('targetListId') || '').trim();
-      const scorePct = Number(fd.get('autoApproveMinScore') || 80);
+      const rawScore = fd.get('autoApproveMinScore');
+      const scorePct = rawScore !== null && String(rawScore).trim() !== '' ? Number(rawScore) : 80;
       const branchFilters = String(fd.get('branchFilters') || '')
         .split(',')
         .map((b) => b.trim())
@@ -167,6 +170,7 @@ function openConfigModal(repo: Repository, ctx: ViewContext) {
           }),
         });
         await loadRepositories();
+        state.reviewRepos = null;
         showToast(`Updated rules for ${repo.fullName}.`, 'success');
         ctx.rerender();
       } catch (err: any) {
@@ -325,7 +329,7 @@ export function renderRepositoriesView(host: HTMLElement, ctx: ViewContext) {
                         <span class="badge ${r.isActive ? 'badge-success' : ''}">${r.isActive ? 'Active' : 'Paused'}</span>
                       </div>
                       <div class="row item-meta" style="margin-top:6px;gap:8px">
-                        <span class="badge ${mode === 'AUTOMATIC' ? 'badge-brand' : 'badge-warning'}">${escapeHtml(mode)}</span>
+                        <span class="badge ${mode === 'AUTOMATIC' ? 'badge-brand' : 'badge-warning'}">${mode === 'AUTOMATIC' ? 'Auto Sync' : 'Manual Review'}</span>
                         <span>Min conf: <strong>${minConf}%</strong></span>
                         ${r.addedBy?.githubLogin ? `<span>by @${escapeHtml(r.addedBy.githubLogin)}</span>` : ''}
                       </div>
@@ -477,6 +481,7 @@ export function renderRepositoriesView(host: HTMLElement, ctx: ViewContext) {
         const found = state.importRepos?.find((r) => r.fullName === fullName);
         if (found) found.registeredRepositoryId = created?.id || 'added';
         await Promise.all([loadRepositories(), loadLinkedAccounts()]);
+        state.reviewRepos = null;
         showToast(`Connected ${fullName} with webhook installed.`, 'success');
         ctx.rerender();
       } catch (err: any) {
@@ -495,6 +500,7 @@ export function renderRepositoriesView(host: HTMLElement, ctx: ViewContext) {
       try {
         await fetchJson(`/repositories/${id}/toggle`, { method: 'PATCH' });
         await loadRepositories();
+        state.reviewRepos = null;
         ctx.rerender();
       } catch (err: any) {
         showToast(err.message, 'error');
@@ -528,6 +534,7 @@ export function renderRepositoriesView(host: HTMLElement, ctx: ViewContext) {
         await fetchJson(`/repositories/${id}`, { method: 'DELETE' });
         state.importRepos = null;
         await Promise.all([loadRepositories(), loadLinkedAccounts()]);
+        state.reviewRepos = null;
         showToast(`Removed ${name}.`, 'info');
         ctx.rerender();
       } catch (err: any) {
