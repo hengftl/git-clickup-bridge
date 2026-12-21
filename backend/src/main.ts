@@ -58,6 +58,8 @@ async function bootstrap() {
     .addTag('Dashboard')
     .addTag('Logs')
     .addTag('Settings')
+    .addTag('Auth')
+    .addTag('Users')
     .build();
 
   const document = SwaggerModule.createDocument(app, config);

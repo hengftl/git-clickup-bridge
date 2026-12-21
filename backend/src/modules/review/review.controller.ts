@@ -10,11 +10,21 @@ import {
   BadRequestException,
   ConflictException,
   BadGatewayException,
+  ForbiddenException,
+  Req,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
 import { SyncDispatcherService } from '../sync/sync-dispatcher.service';
-import { ActionDecision, SuggestionStatus } from '@prisma/client';
+import { ActionDecision, Role, SuggestionStatus } from '@prisma/client';
+import { MinRole, hasRole } from '../../common/security/roles';
+
+/** Who reviewed: the GitHub login, or "api-token" for scripts. */
+function reviewerName(req: any): string | undefined {
+  const auth = req?.auth;
+  if (!auth) return undefined;
+  return auth.githubLogin || auth.kind;
+}
 import {
   ApproveSuggestionDto,
   RejectSuggestionDto,
@@ -78,6 +88,7 @@ export class ReviewController {
   }
 
   @ApiOperation({ summary: 'Edit proposed title or description before approval' })
+  @MinRole(Role.DEVELOPER)
   @Patch('suggestions/:id')
   async updateSuggestion(@Param('id') id: string, @Body() body: UpdateSuggestionDto) {
     const existing = await this.prisma.taskSuggestion.findUnique({ where: { id } });
@@ -90,8 +101,18 @@ export class ReviewController {
   }
 
   @ApiOperation({ summary: 'Approve suggestion and trigger ClickUp sync' })
+  @MinRole(Role.DEVELOPER)
   @Post('suggestions/:id/approve')
-  async approveSuggestion(@Param('id') id: string, @Body() body: ApproveSuggestionDto) {
+  async approveSuggestion(
+    @Param('id') id: string,
+    @Body() body: ApproveSuggestionDto,
+    @Req() req?: any,
+  ) {
+    // Sending a task to a different list than the repository's is an admin decision
+    if (body?.listId && req?.auth && !hasRole(req.auth.role, Role.ADMIN)) {
+      throw new ForbiddenException('Only admins can choose a different ClickUp list when approving.');
+    }
+
     const suggestion = await this.prisma.taskSuggestion.findUnique({
       where: { id },
       include: { repository: { include: { config: true } } },
@@ -114,7 +135,7 @@ export class ReviewController {
         id,
         status: { in: [SuggestionStatus.PENDING_REVIEW, SuggestionStatus.FAILED] },
       },
-      data: { status: SuggestionStatus.APPROVED },
+      data: { status: SuggestionStatus.APPROVED, reviewedBy: reviewerName(req) },
     });
     if (claimed.count === 0) {
       throw new ConflictException(
@@ -137,8 +158,13 @@ export class ReviewController {
   }
 
   @ApiOperation({ summary: 'Reject suggestion' })
+  @MinRole(Role.DEVELOPER)
   @Post('suggestions/:id/reject')
-  async rejectSuggestion(@Param('id') id: string, @Body() body: RejectSuggestionDto) {
+  async rejectSuggestion(
+    @Param('id') id: string,
+    @Body() body: RejectSuggestionDto,
+    @Req() req?: any,
+  ) {
     const existing = await this.prisma.taskSuggestion.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Suggestion not found');
 
@@ -147,6 +173,7 @@ export class ReviewController {
       data: {
         status: SuggestionStatus.REJECTED,
         reviewNotes: body?.reason || 'Rejected by user',
+        reviewedBy: reviewerName(req),
       },
     });
   }

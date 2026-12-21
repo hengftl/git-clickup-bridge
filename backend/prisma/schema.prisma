@@ -34,14 +34,18 @@ enum OperatingMode {
 }
 
 model User {
-  id        String   @id @default(uuid())
-  email     String   @unique
-  name      String?
-  password  String
-  role      Role     @default(ADMIN)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  auditLogs AuditLog[]
+  id          String    @id @default(uuid())
+  githubId    String?   @unique // GitHub numeric user ID (stable even if the login is renamed)
+  githubLogin String?   @unique // GitHub username
+  email       String?   // Primary GitHub email, if shared; not unique (GitHub doesn't guarantee it)
+  name        String?
+  avatarUrl   String?
+  password    String?   // Unused: sign-in is via GitHub
+  role        Role      @default(DEVELOPER)
+  lastLoginAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  auditLogs   AuditLog[]
 }
 
 model Integration {

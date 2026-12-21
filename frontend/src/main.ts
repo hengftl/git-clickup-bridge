@@ -64,6 +64,58 @@ let selectedWorkspaceId = '';
 let selectedListId = '';
 let authRequired = false;
 
+interface AuthUser {
+  kind: 'user' | 'api-token' | 'anonymous';
+  role: 'ADMIN' | 'DEVELOPER' | 'VIEWER';
+  userId?: string;
+  githubLogin?: string;
+  name?: string | null;
+  avatarUrl?: string | null;
+}
+
+interface TeamUser {
+  id: string;
+  githubLogin: string | null;
+  name: string | null;
+  avatarUrl: string | null;
+  role: AuthUser['role'];
+  lastLoginAt: string | null;
+}
+
+let me: AuthUser | null = null;
+let authConfig: { authRequired: boolean; githubLoginEnabled: boolean } | null = null;
+let teamUsers: TeamUser[] = [];
+
+const ROLE_RANK: Record<AuthUser['role'], number> = { VIEWER: 1, DEVELOPER: 2, ADMIN: 3 };
+function hasRole(required: AuthUser['role']): boolean {
+  return !!me && ROLE_RANK[me.role] >= ROLE_RANK[required];
+}
+const isAdmin = () => hasRole('ADMIN');
+const canReview = () => hasRole('DEVELOPER');
+/** Tailwind class that hides a control the signed-in user isn't allowed to use. */
+const adminOnly = () => (isAdmin() ? '' : 'hidden ');
+
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  github_not_configured: "GitHub sign-in isn't configured on the server yet.",
+  access_denied: 'GitHub sign-in was cancelled.',
+  invalid_state: 'The sign-in link expired or was opened in another browser. Please try again.',
+  login_failed: 'GitHub sign-in failed. Please try again.',
+  github_error: 'GitHub reported an error during sign-in. Please try again.',
+};
+
+/** Reads ?auth_error=… left by a failed sign-in, and removes it from the address bar. */
+function takeAuthErrorFromUrl(): string {
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('auth_error');
+  if (!code) return '';
+  params.delete('auth_error');
+  const query = params.toString();
+  window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash);
+  return AUTH_ERROR_MESSAGES[code] || 'Sign-in failed. Please try again.';
+}
+
+let authErrorMessage = takeAuthErrorFromUrl();
+
 const API_TOKEN_STORAGE_KEY = 'gcb_api_token';
 
 function getStoredApiToken(): string {
@@ -103,7 +155,8 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
 
   if (res.status === 401) {
     authRequired = true;
-    throw new Error('Unauthorized: please configure your API Auth Token.');
+    me = null;
+    throw new Error('Please sign in again.');
   }
 
   if (!res.ok) {
@@ -132,18 +185,38 @@ window.addEventListener('unhandledrejection', (event) => {
 
 // Initial Data Load
 async function init() {
+  try {
+    authConfig = await fetchJson('/auth/config');
+  } catch {
+    authConfig = null;
+  }
+  try {
+    me = await fetchJson<AuthUser>('/auth/me');
+    authRequired = false;
+  } catch {
+    me = null;
+    authRequired = true;
+  }
+
   render();
+  if (!me) return;
+
   try {
     await Promise.all([
       loadDashboard(),
       loadRepositories(),
       loadSuggestions(),
       loadSettings(),
+      isAdmin() ? loadUsers() : Promise.resolve(),
     ]);
   } catch (e: any) {
     console.error('Data load error:', e);
   }
   render();
+}
+
+async function loadUsers() {
+  teamUsers = await fetchJson<TeamUser[]>('/users');
 }
 
 async function loadDashboard() {
@@ -182,6 +255,12 @@ function render() {
   const app = document.getElementById('app');
   if (!app) return;
 
+  if (!me && authRequired) {
+    app.innerHTML = renderSignIn();
+    setupEvents();
+    return;
+  }
+
   app.innerHTML = `
     <!-- Top Navigation Bar -->
     <header class="bg-slate-950/80 backdrop-blur border-b border-slate-800 sticky top-0 z-50">
@@ -211,24 +290,13 @@ function render() {
             <span class="h-2 w-2 rounded-full ${settings?.clickup?.isConfigured ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}"></span>
             <span class="text-slate-300 font-medium">${settings?.clickup?.isConfigured ? 'ClickUp Online' : 'ClickUp Disconnected'}</span>
           </div>
+          ${renderUserChip()}
         </div>
       </div>
     </header>
 
     <!-- Main Content Area -->
     <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      ${authRequired ? `
-        <div class="mb-6 p-4 bg-amber-950/60 border border-amber-700/60 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="text-xs text-amber-200">
-            <strong class="font-bold">🔒 API Authentication Required:</strong>
-            This backend has <code>API_AUTH_TOKEN</code> enabled. Enter your dashboard token to load data.
-          </div>
-          <div class="flex gap-2">
-            <input id="banner-api-token" type="password" placeholder="Enter API_AUTH_TOKEN" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-brand-500" />
-            <button id="btn-save-banner-token" class="px-3 py-1.5 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-lg">Unlock</button>
-          </div>
-        </div>
-      ` : ''}
       ${renderContent()}
     </main>
 
@@ -309,7 +377,7 @@ function renderDashboard(): string {
           </p>
         </div>
         <div class="flex gap-2">
-          <button id="btn-quick-test" class="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
+          <button id="btn-quick-test" class="${adminOnly()}px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
             🚀 Trigger Test Webhook
           </button>
         </div>
@@ -406,7 +474,7 @@ function renderRepositories(): string {
           <h2 class="text-xl font-bold text-white">Connected Repositories</h2>
           <p class="text-xs text-slate-400 mt-1">Manage GitHub repositories and configure per-repository ClickUp target lists.</p>
         </div>
-        <button id="btn-add-repo" class="px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
+        <button id="btn-add-repo" class="${adminOnly()}px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
           + Register Repository
         </button>
       </div>
@@ -424,7 +492,7 @@ function renderRepositories(): string {
                 </div>
                 <p class="text-xs text-slate-400 mt-1">Mode: <strong class="text-indigo-400">${r.config?.operatingMode || 'AUTOMATIC'}</strong> | Min Confidence: <strong>${((r.config?.autoApproveMinScore || 0.8) * 100).toFixed(0)}%</strong></p>
               </div>
-              <button data-toggle-repo="${r.id}" class="text-xs px-2.5 py-1 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 rounded-lg">
+              <button data-toggle-repo="${r.id}" class="${adminOnly()}text-xs px-2.5 py-1 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 rounded-lg">
                 ${r.isActive ? 'Pause' : 'Activate'}
               </button>
             </div>
@@ -451,7 +519,7 @@ function renderRepositories(): string {
 
             <div class="mt-4 flex items-center justify-between text-xs">
               <span class="text-slate-500 text-[11px]">List ID: <code class="text-slate-300">${escapeHtml(r.config?.targetListId || 'Not configured')}</code></span>
-              <button data-edit-repo="${escapeHtml(r.id)}" class="text-xs text-brand-400 hover:text-brand-300 font-semibold">
+              <button data-edit-repo="${escapeHtml(r.id)}" class="${adminOnly()}text-xs text-brand-400 hover:text-brand-300 font-semibold">
                 Configure List & Rules &rarr;
               </button>
             </div>
@@ -462,7 +530,7 @@ function renderRepositories(): string {
       ${repositories.length === 0 ? `
         <div class="text-center py-16 bg-slate-950/40 border border-dashed border-slate-800 rounded-2xl">
           <p class="text-slate-400 text-sm">No repositories connected yet.</p>
-          <button id="btn-add-repo-empty" class="mt-3 px-4 py-2 bg-brand-600 text-white font-semibold text-xs rounded-xl">Register your first repository</button>
+          <button id="btn-add-repo-empty" class="${adminOnly()}mt-3 px-4 py-2 bg-brand-600 text-white font-semibold text-xs rounded-xl">Register your first repository</button>
         </div>
       ` : ''}
     </div>
@@ -500,10 +568,10 @@ function renderReview(): string {
               </div>
 
               <div class="flex items-center gap-2">
-                <button data-approve="${s.id}" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-emerald-600/30 transition">
+                <button data-approve="${s.id}" class="${canReview() ? '' : 'hidden '}px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-emerald-600/30 transition">
                   ✓ Approve & Sync
                 </button>
-                <button data-reject="${s.id}" class="px-3 py-2 bg-rose-950/60 border border-rose-800/80 hover:bg-rose-900 text-rose-300 font-semibold text-xs rounded-xl transition">
+                <button data-reject="${s.id}" class="${canReview() ? '' : 'hidden '}px-3 py-2 bg-rose-950/60 border border-rose-800/80 hover:bg-rose-900 text-rose-300 font-semibold text-xs rounded-xl transition">
                   ✕ Reject
                 </button>
               </div>
@@ -546,7 +614,7 @@ function renderReview(): string {
                   View ClickUp Task ↗
                 </a>
               ` : s.status === 'FAILED' ? `
-                <button data-approve="${escapeHtml(s.id)}" class="px-2.5 py-1 bg-slate-900 text-amber-400 hover:text-white rounded border border-slate-800 font-semibold">
+                <button data-approve="${escapeHtml(s.id)}" class="${canReview() ? '' : 'hidden '}px-2.5 py-1 bg-slate-900 text-amber-400 hover:text-white rounded border border-slate-800 font-semibold">
                   Retry sync ↻
                 </button>
               ` : ''}
@@ -582,7 +650,7 @@ function renderClickUp(): string {
               placeholder="pk_00000000_..." 
               class="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-brand-500"
             />
-            <button id="btn-save-token" class="px-5 py-2.5 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
+            <button id="btn-save-token" class="${adminOnly()}px-5 py-2.5 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
               Save & Connect
             </button>
           </div>
@@ -726,9 +794,9 @@ function renderSettings(): string {
       </div>
 
       <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6 space-y-4">
-        <h3 class="text-base font-bold text-white">Dashboard API Authentication</h3>
+        <h3 class="text-base font-bold text-white">Admin API Token</h3>
         <p class="text-xs text-slate-400 leading-relaxed">
-          If your backend sets <code>API_AUTH_TOKEN</code>, store it locally here to authenticate dashboard requests.
+          Team members sign in with GitHub. The server's <code>API_AUTH_TOKEN</code> is an admin key for scripts and emergencies; store it here only on your own computer.
         </p>
         <div class="flex gap-2">
           <input
@@ -744,6 +812,8 @@ function renderSettings(): string {
         </div>
       </div>
 
+      ${isAdmin() ? renderTeam() : ''}
+
       <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6 space-y-4">
         <h3 class="text-base font-bold text-white">Security & Redaction</h3>
         <p class="text-xs text-slate-400 leading-relaxed">
@@ -752,6 +822,91 @@ function renderSettings(): string {
         <div class="p-3 bg-slate-900 rounded-xl text-xs text-emerald-400 font-semibold flex items-center gap-2">
           <span>🛡️</span> Zero-Leak Pre-Processing Filter Active
         </div>
+      </div>
+    </div>
+  `;
+}
+
+const GITHUB_ICON = `<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>`;
+
+// SIGN-IN VIEW
+function renderSignIn(): string {
+  const githubEnabled = authConfig?.githubLoginEnabled;
+  return `
+    <div class="min-h-screen flex items-center justify-center px-4">
+      <div class="w-full max-w-sm bg-slate-950/80 border border-slate-800 rounded-2xl p-8 space-y-6 text-center shadow-2xl">
+        <img src="/logo-transparent.png" alt="Git-ClickUp Bridge Logo" class="h-14 w-14 mx-auto object-contain" />
+        <div>
+          <h1 class="text-lg font-bold text-white">Git-ClickUp Bridge</h1>
+          <p class="text-xs text-slate-400 mt-1">Sign in to see your team's commits, tasks and reviews.</p>
+        </div>
+
+        ${authErrorMessage ? `
+          <div class="p-3 rounded-xl bg-rose-950/60 border border-rose-800 text-rose-300 text-xs">${escapeHtml(authErrorMessage)}</div>
+        ` : ''}
+
+        ${githubEnabled ? `
+          <a href="${API_BASE}/auth/github" class="flex items-center justify-center gap-2 w-full px-4 py-2.5 bg-white text-slate-900 font-semibold text-sm rounded-xl hover:bg-slate-200 transition">
+            ${GITHUB_ICON} Sign in with GitHub
+          </a>
+          <p class="text-[11px] text-slate-500">First time here? Signing in creates your developer account.</p>
+        ` : `
+          <p class="p-3 rounded-xl bg-amber-950/50 border border-amber-800/60 text-amber-300 text-xs">GitHub sign-in isn't configured on the server yet. An admin can still use the API token below.</p>
+        `}
+
+        <details class="text-left text-xs text-slate-400">
+          <summary class="cursor-pointer select-none hover:text-slate-200">Use an admin API token instead</summary>
+          <div class="flex gap-2 mt-3">
+            <input id="banner-api-token" type="password" placeholder="API_AUTH_TOKEN" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-brand-500" />
+            <button id="btn-save-banner-token" class="px-3 py-1.5 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-lg">Unlock</button>
+          </div>
+        </details>
+      </div>
+    </div>
+  `;
+}
+
+function renderUserChip(): string {
+  if (!me) return '';
+  const label =
+    me.kind === 'user' ? me.githubLogin || me.name || 'Signed in' : me.kind === 'api-token' ? 'API token' : 'Local mode';
+  const avatar = me.avatarUrl
+    ? `<img src="${sanitizeExternalUrl(me.avatarUrl)}" alt="" class="h-7 w-7 rounded-full border border-slate-700" />`
+    : '';
+  return `
+    <div class="flex items-center gap-2 bg-slate-900 border border-slate-800 pl-1.5 pr-2 py-1 rounded-full">
+      ${avatar}
+      <div class="leading-tight">
+        <span class="text-xs text-white font-semibold block">${escapeHtml(label)}</span>
+        <span class="text-[10px] text-slate-400">${escapeHtml(me.role)}</span>
+      </div>
+      ${me.kind !== 'anonymous' ? `<button id="btn-sign-out" class="ml-1 text-[11px] text-slate-400 hover:text-white">Sign out</button>` : ''}
+    </div>
+  `;
+}
+
+function renderTeam(): string {
+  return `
+    <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+      <div>
+        <h3 class="text-base font-bold text-white">Team</h3>
+        <p class="text-xs text-slate-400 mt-1">Anyone with a GitHub account can sign in and joins as a <strong>Developer</strong> (view and review). Viewers can only look; admins can change repositories, ClickUp and roles.</p>
+      </div>
+      <div class="space-y-2">
+        ${teamUsers.length === 0 ? '<p class="text-xs text-slate-500">No one has signed in with GitHub yet.</p>' : teamUsers.map(u => `
+          <div class="flex items-center justify-between p-3 bg-slate-900 rounded-xl text-xs">
+            <div class="flex items-center gap-2">
+              ${u.avatarUrl ? `<img src="${sanitizeExternalUrl(u.avatarUrl)}" alt="" class="h-7 w-7 rounded-full" />` : ''}
+              <div>
+                <span class="font-semibold text-white block">${escapeHtml(u.githubLogin || u.name || 'Unknown')}${u.id === me?.userId ? ' <span class="text-slate-500">(you)</span>' : ''}</span>
+                <span class="text-[11px] text-slate-500">${u.lastLoginAt ? 'Last sign-in ' + escapeHtml(new Date(u.lastLoginAt).toLocaleString()) : 'Never signed in'}</span>
+              </div>
+            </div>
+            <select data-user-role="${escapeHtml(u.id)}" ${u.id === me?.userId ? 'disabled title="You can\'t change your own role"' : ''} class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white disabled:opacity-50">
+              ${(['VIEWER', 'DEVELOPER', 'ADMIN'] as const).map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r.charAt(0) + r.slice(1).toLowerCase()}</option>`).join('')}
+            </select>
+          </div>
+        `).join('')}
       </div>
     </div>
   `;
@@ -818,6 +973,32 @@ function setupEvents() {
       }
     });
   }
+
+  // Sign out
+  const signOutBtn = document.getElementById('btn-sign-out');
+  if (signOutBtn) {
+    signOutBtn.addEventListener('click', async () => {
+      await fetch(`${API_BASE}/auth/logout`, { method: 'POST' }).catch(() => undefined);
+      setStoredApiToken('');
+      me = null;
+      authRequired = true;
+      render();
+    });
+  }
+
+  // Change a team member's role (admin)
+  document.querySelectorAll<HTMLSelectElement>('[data-user-role]').forEach(select => {
+    select.addEventListener('change', async () => {
+      const id = select.dataset.userRole;
+      if (!id) return;
+      try {
+        await fetchJson(`/users/${id}/role`, { method: 'PATCH', body: JSON.stringify({ role: select.value }) });
+      } finally {
+        await loadUsers();
+        render();
+      }
+    });
+  });
 
   // Banner API token unlock
   const bannerTokenBtn = document.getElementById('btn-save-banner-token');

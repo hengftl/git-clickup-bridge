@@ -1,6 +1,8 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
+import { Role } from '@prisma/client';
+import { MinRole } from '../../common/security/roles';
 
 const REPO_PUBLIC_SELECT = {
   id: true,
@@ -47,6 +49,7 @@ export class LogsController {
   }
 
   @ApiOperation({ summary: 'Get audit logs' })
+  @MinRole(Role.ADMIN) // Includes sign-in IP addresses
   @Get('audit')
   async getAuditLogs(@Query('limit') limit?: string) {
     return this.prisma.auditLog.findMany({

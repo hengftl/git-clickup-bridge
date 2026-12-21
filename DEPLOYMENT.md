@@ -106,6 +106,27 @@ The frontend calls `/api` by default. Add a `frontend/vercel.json` file to proxy
 4. **Secret:** Same value as `GITHUB_WEBHOOK_SECRET`.
 5. **Events:** Select **Pushes** and **Pull requests**.
 
+### Step 6: Let Your Team Sign In with GitHub
+Anyone with a GitHub account can sign in to the dashboard. Their first sign-in registers them.
+
+1. On GitHub: **Settings** &rarr; **Developer settings** &rarr; **OAuth Apps** &rarr; **New OAuth App**.
+   - **Homepage URL:** `https://<your-app>.vercel.app`
+   - **Authorization callback URL:** `https://<your-app>.vercel.app/api/auth/github/callback` (the Vercel address, not Render: the sign-in cookie must belong to the dashboard's domain)
+2. Click **Generate a new client secret**.
+3. On **Render** (never Vercel), add:
+   - `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` from the OAuth App
+   - `APP_URL` = `https://<your-app>.vercel.app`
+   - `ADMIN_GITHUB_LOGINS` = your GitHub username (comma-separate several admins)
+4. Redeploy, open the dashboard, and click **Sign in with GitHub**.
+
+| Role | Can do |
+| --- | --- |
+| **Viewer** | See the dashboard, repositories, suggestions and logs |
+| **Developer** (default for new users) | Everything a Viewer can, plus edit, approve, reject and retry task suggestions |
+| **Admin** | Everything: repositories, ClickUp token and lists, webhooks, and team roles (**Settings &rarr; Team**) |
+
+`API_AUTH_TOKEN` keeps working as an admin key for scripts (`Authorization: Bearer …`). Once `GITHUB_OAUTH_CLIENT_ID` is set, the dashboard always requires a sign-in, even when `API_AUTH_TOKEN` is empty.
+
 ---
 
 ## Option 2: $0/Month Always-On VPS (Oracle Cloud Always Free)
@@ -268,5 +289,6 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 - [ ] Never commit real `.env` files, API tokens, or webhook secrets to Git.
 - [ ] Replace default `ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, and `GITHUB_WEBHOOK_SECRET` values with randomly generated secrets.
+- [ ] Turn on **Sign in with GitHub** (or at least `API_AUTH_TOKEN`) so the dashboard isn't open to anyone, and list only trusted people in `ADMIN_GITHUB_LOGINS`.
 - [ ] Always configure a **GitHub Webhook Secret** so GCB verifies `X-Hub-Signature-256` HMAC headers on every incoming webhook.
 - [ ] Restrict PostgreSQL to an internal network (do not publish port `5432` on `0.0.0.0` in production).

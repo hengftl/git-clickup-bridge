@@ -13,6 +13,7 @@ import { ReviewModule } from './modules/review/review.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { LogsModule } from './modules/logs/logs.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { AuthModule } from './modules/auth/auth.module';
 import { ApiAuthGuard } from './common/security/api-auth.guard';
 
 @Module({
@@ -30,6 +31,7 @@ import { ApiAuthGuard } from './common/security/api-auth.guard';
     DashboardModule,
     LogsModule,
     SettingsModule,
+    AuthModule,
   ],
   providers: [
     {
