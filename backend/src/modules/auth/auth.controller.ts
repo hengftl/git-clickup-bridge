@@ -52,7 +52,7 @@ export class AuthController {
   @Get('github')
   @ApiOperation({
     summary:
-      'Start "Sign in with GitHub", or with intent=link add another GitHub account (with repository access) to the signed-in user (browser redirect)',
+      'Start "Sign in with GitHub" (intent=register: create an account, choosing the GitHub account first; intent=link: add another GitHub account with repository access to the signed-in user). Browser redirect.',
   })
   startGithubLogin(
     @Req() req: Request,
@@ -66,6 +66,9 @@ export class AuthController {
     }
 
     const intent: OAuthIntent = intentParam === 'link' ? 'link' : 'login';
+    // Registering is a sign-in for a GitHub account GCB doesn't know yet. GitHub's account
+    // picker lets the developer choose which of their GitHub accounts to register with.
+    const isRegister = intentParam === 'register';
     if (intent === 'link' && !verifySession(parseCookies(req.headers.cookie)[SESSION_COOKIE])) {
       return res.redirect(302, `${appUrl}/?auth_error=sign_in_first`);
     }
@@ -83,7 +86,7 @@ export class AuthController {
       this.github.authorizeUrl(state, this.github.callbackUrl(appUrl), {
         scope: intent === 'link' ? REPO_ACCESS_SCOPES : SIGN_IN_SCOPES,
         // Without the picker GitHub silently reuses the account signed in on github.com
-        selectAccount: intent === 'link' && !safeLogin,
+        selectAccount: (intent === 'link' || isRegister) && !safeLogin,
         login: safeLogin,
       }),
     );
@@ -164,7 +167,8 @@ export class AuthController {
         clearState,
         buildCookie(SESSION_COOKIE, signSession(user.id), sessionTtlSeconds()),
       ]);
-      return res.redirect(302, `${appUrl}/`);
+      // A first sign-in registers the developer; the dashboard greets them
+      return res.redirect(302, created ? `${appUrl}/?registered=1` : `${appUrl}/`);
     } catch (err: any) {
       this.logger.error(`GitHub sign-in failed: ${err.message}`);
       return fail('login_failed');

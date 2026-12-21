@@ -172,6 +172,21 @@ function takeLinkedFromUrl(): string {
 }
 
 let noticeMessage = '';
+
+/** Reads ?registered=1 left by a first sign-in, and removes it from the address bar. */
+function takeRegisteredFromUrl(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has('registered')) return false;
+  params.delete('registered');
+  const query = params.toString();
+  window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash);
+  return true;
+}
+
+if (takeRegisteredFromUrl()) {
+  noticeMessage =
+    'Welcome to GCB! Your account is created. You can review task suggestions now. Work with more than one GitHub account? Link them in Settings → My GitHub Accounts.';
+}
 const justLinked = takeLinkedFromUrl();
 if (justLinked) {
   noticeMessage = `GitHub account @${justLinked} is linked with repository access. Add its repositories from the Repositories tab.`;
@@ -958,7 +973,22 @@ function renderSignIn(): string {
           <a href="${API_BASE}/auth/github" class="flex items-center justify-center gap-2 w-full px-4 py-2.5 bg-white text-slate-900 font-semibold text-sm rounded-xl hover:bg-slate-200 transition">
             ${GITHUB_ICON} Sign in with GitHub
           </a>
-          <p class="text-[11px] text-slate-500">First time here? Signing in creates your developer account.</p>
+
+          <div class="flex items-center gap-3 text-[11px] text-slate-600">
+            <span class="flex-1 h-px bg-slate-800"></span>New to GCB?<span class="flex-1 h-px bg-slate-800"></span>
+          </div>
+
+          <div class="space-y-2">
+            <a href="${API_BASE}/auth/github?intent=register" class="flex items-center justify-center gap-2 w-full px-4 py-2.5 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-sm rounded-xl transition">
+              ${GITHUB_ICON} Create an account with GitHub
+            </a>
+            <p class="text-[11px] text-slate-500 leading-relaxed">
+              Your GCB account is your GitHub account: no new password. GitHub asks which account to use, and you join the team as a <strong class="text-slate-300">Developer</strong>. You can link your other GitHub accounts afterwards.
+            </p>
+            <p class="text-[11px] text-slate-500">
+              No GitHub account yet? <a href="https://github.com/signup" target="_blank" rel="noopener" class="text-brand-400 hover:text-brand-300 underline">Create one on GitHub</a>, then come back here.
+            </p>
+          </div>
         ` : `
           <p class="p-3 rounded-xl bg-amber-950/50 border border-amber-800/60 text-amber-300 text-xs">GitHub sign-in isn't configured on the server yet. An admin can still use the API token below.</p>
         `}
