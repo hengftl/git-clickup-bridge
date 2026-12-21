@@ -14,7 +14,12 @@ export class HealthController {
     summary: 'Liveness check without touching the database (use this for keep-alive pings)',
   })
   live() {
-    return { status: 'ok', uptimeSeconds: Math.floor(process.uptime()) };
+    return {
+      status: 'ok',
+      uptimeSeconds: Math.floor(process.uptime()),
+      // Which commit is live (Render sets RENDER_GIT_COMMIT; GIT_COMMIT for other hosts)
+      commit: (process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || 'unknown').slice(0, 7),
+    };
   }
 
   @Public()
