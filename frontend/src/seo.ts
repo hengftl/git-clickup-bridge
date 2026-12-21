@@ -41,7 +41,7 @@ const TAB_SEO: Record<TabId, ViewSeoMeta> = {
   donate: {
     title: `Donate & Support — ${BRAND_NAME}`,
     description:
-      'Support the open-source Git-ClickUp Bridge project via GitHub Sponsors, Buy Me a Coffee, Ko-fi, PayPal, Stripe, or KHQR.',
+      'Support the open-source Git-ClickUp Bridge project via GitHub Sponsors, Buy Me a Coffee, Ko-fi, PayPal, or KHQR.',
   },
 };
 

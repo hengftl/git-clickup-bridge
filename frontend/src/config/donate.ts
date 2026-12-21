@@ -3,8 +3,7 @@ export interface DonateConfig {
   githubSponsorsUrl: string;
   buyMeACoffeeUrl: string;
   kofiUrl: string;
-  paypalUrl: string;
-  stripeUrl: string;
+  paypalEmail: string;
   khqr: {
     imageUrl: string;
     bankName: string;
@@ -30,8 +29,7 @@ export const DONATE_CONFIG: DonateConfig = {
   githubSponsorsUrl: envStr('VITE_DONATE_GITHUB_SPONSORS_URL', 'https://github.com/sponsors/hengftl'),
   buyMeACoffeeUrl: envStr('VITE_DONATE_BMC_URL', ''),
   kofiUrl: envStr('VITE_DONATE_KOFI_URL', ''),
-  paypalUrl: envStr('VITE_DONATE_PAYPAL_URL', ''),
-  stripeUrl: envStr('VITE_DONATE_STRIPE_URL', ''),
+  paypalEmail: envStr('VITE_DONATE_PAYPAL_EMAIL', 'hengloem.pnc@gmail.com'),
   khqr: {
     imageUrl: envStr('VITE_DONATE_KHQR_IMAGE', '/donate-khqr.png'),
     bankName: envStr('VITE_DONATE_BANK_NAME', 'ABA Bank · KHQR (Bakong)'),

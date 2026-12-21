@@ -40,7 +40,9 @@ function buildDonateContentHtml(): string {
   const sponsorsUrl = sanitizeExternalUrl(cfg.githubSponsorsUrl);
   const repoUrl = sanitizeExternalUrl(cfg.repoUrl);
   const hasBmcOrKofi = Boolean(cfg.buyMeACoffeeUrl || cfg.kofiUrl);
-  const hasPaypalOrStripe = Boolean(cfg.paypalUrl || cfg.stripeUrl);
+  const paypalDonateUrl = cfg.paypalEmail
+    ? `https://www.paypal.com/donate/?business=${encodeURIComponent(cfg.paypalEmail)}&currency_code=USD`
+    : '';
   const hasBankAccounts = Boolean(cfg.khqr.accountName || cfg.khqr.accountUsd || cfg.khqr.accountKhr);
 
   return `
@@ -148,35 +150,23 @@ function buildDonateContentHtml(): string {
           }
         </section>
 
-        <!-- 3. PayPal / Stripe -->
+        <!-- 3. PayPal -->
         <section class="card donate-method-card">
           <div class="card-header">
             <div>
-              <h3 class="card-title">${icons.creditCard} PayPal / Stripe</h3>
-              <p class="card-sub">Instant card, Apple Pay, Google Pay, or PayPal checkout.</p>
+              <h3 class="card-title">${icons.creditCard} PayPal</h3>
+              <p class="card-sub">Send a donation directly using the PayPal email below.</p>
             </div>
-            <span class="badge">Card &amp; Wallet</span>
+            <span class="badge">PayPal</span>
           </div>
           <p class="donate-method-desc">
-            Convenient for international supporters and company expense cards that prefer direct PayPal or Stripe
-            payment links.
+            Convenient for international supporters—copy the PayPal email to send from your PayPal app, or open
+            the direct PayPal donation checkout.
           </p>
-          <div class="donate-method-actions">
-            ${
-              hasPaypalOrStripe
-                ? [
-                    cfg.paypalUrl ? renderExternalAction(cfg.paypalUrl, 'Donate with PayPal', 'btn-primary', icons.creditCard) : '',
-                    cfg.stripeUrl ? renderExternalAction(cfg.stripeUrl, 'Pay with Stripe', 'btn-secondary', icons.creditCard) : '',
-                  ].join('')
-                : `${renderExternalAction('', 'PayPal', 'btn-secondary', icons.creditCard)}
-                   ${renderExternalAction('', 'Stripe', 'btn-secondary', icons.creditCard)}`
-            }
+          ${renderAccountRow('PayPal Email', cfg.paypalEmail)}
+          <div class="donate-method-actions" style="margin-top:12px">
+            ${renderExternalAction(paypalDonateUrl, 'Donate via PayPal', 'btn-primary', icons.creditCard)}
           </div>
-          ${
-            !hasPaypalOrStripe
-              ? `<p class="field-hint" style="margin:10px 0 0">Set <code>VITE_DONATE_PAYPAL_URL</code> or <code>VITE_DONATE_STRIPE_URL</code> to enable direct checkout.</p>`
-              : ''
-          }
         </section>
 
         <!-- 4. Bank / KHQR (ABA · Bakong) -->
