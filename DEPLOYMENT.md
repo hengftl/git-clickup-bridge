@@ -122,8 +122,18 @@ Anyone with a GitHub account can sign in to the dashboard. Their first sign-in r
 | Role | Can do |
 | --- | --- |
 | **Viewer** | See the dashboard, repositories, suggestions and logs |
-| **Developer** (default for new users) | Everything a Viewer can, plus edit, approve, reject and retry task suggestions |
+| **Developer** (default for new users) | Everything a Viewer can, plus edit, approve, reject and retry task suggestions, and add and manage their own repositories from linked GitHub accounts |
 | **Admin** | Everything: repositories, ClickUp token and lists, webhooks, and team roles (**Settings &rarr; Team**) |
+
+#### Several GitHub accounts per developer
+A developer can link all the GitHub accounts they work with (for example `hengftl` and `hengloem`) under **Settings &rarr; My GitHub Accounts &rarr; Link another account**:
+- They can sign in with any linked account.
+- Commits by any of them appear under **Mine** in Task Review.
+- **Repositories &rarr; Add from GitHub** lists each account's repositories. Adding one creates GCB's webhook on GitHub with a new secret. The developer manages the repositories they add: settings, pause, remove. Admins manage all repositories.
+
+Linking asks GitHub for `repo` and `admin:repo_hook` access. The token is stored encrypted with `ENCRYPTION_KEY`, used to read diffs and catch up on missed commits for that account's repositories, and revoked when access is removed. A developer must be an admin of a repository to add it. Organizations that restrict third-party OAuth apps must approve the GCB OAuth App first.
+
+The webhook URL is `WEBHOOK_BASE_URL`, else Render's own address (`RENDER_EXTERNAL_URL`, set automatically), else `APP_URL`, followed by `/api/webhooks/github`.
 
 `API_AUTH_TOKEN` keeps working as an admin key for scripts (`Authorization: Bearer …`). Once `GITHUB_OAUTH_CLIENT_ID` is set, the dashboard always requires a sign-in, even when `API_AUTH_TOKEN` is empty.
 

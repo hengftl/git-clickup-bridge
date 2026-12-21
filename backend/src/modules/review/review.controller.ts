@@ -49,15 +49,21 @@ export class ReviewController {
     private readonly syncDispatcher: SyncDispatcherService,
   ) {}
 
-  @ApiOperation({ summary: 'List task suggestions pending review or all' })
+  @ApiOperation({
+    summary:
+      'List task suggestions (mine=true: only commits by my linked GitHub accounts or in repositories I added)',
+  })
   @Get('suggestions')
   async getSuggestions(
     @Query('status') status?: SuggestionStatus,
     @Query('repoId') repoId?: string,
+    @Query('mine') mine?: string,
+    @Req() req?: any,
   ) {
     const where: any = {};
     if (status) where.status = status;
     if (repoId) where.repositoryId = repoId;
+    if (mine === 'true') where.OR = await this.mineFilter(req?.auth?.userId);
 
     return this.prisma.taskSuggestion.findMany({
       where,
@@ -69,6 +75,22 @@ export class ReviewController {
       orderBy: { createdAt: 'desc' },
       take: 50,
     });
+  }
+
+  /** "Mine": authored by any of my linked GitHub accounts (login or email), or in my repositories. */
+  private async mineFilter(userId?: string): Promise<any[]> {
+    if (!userId) return [{ id: '__none__' }];
+    const accounts = await this.prisma.gitHubAccount.findMany({
+      where: { userId },
+      select: { login: true, email: true },
+    });
+    const logins = accounts.map((a) => a.login);
+    const emails = accounts.map((a) => a.email).filter((e): e is string => Boolean(e));
+    return [
+      { repository: { addedById: userId } },
+      ...logins.map((login) => ({ commit: { authorLogin: { equals: login, mode: 'insensitive' } } })),
+      ...(emails.length ? [{ commit: { authorEmail: { in: emails, mode: 'insensitive' } } }] : []),
+    ];
   }
 
   @ApiOperation({ summary: 'Get suggestion details' })

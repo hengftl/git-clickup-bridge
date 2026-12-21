@@ -8,11 +8,29 @@ import {
   Param,
   NotFoundException,
   ConflictException,
+  ForbiddenException,
+  Query,
+  Req,
 } from '@nestjs/common';
+import { Role } from '@prisma/client';
+import { AuthPrincipal, MinRole, hasRole } from '../../common/security/roles';
+import { GitHubAccountsService } from '../auth/github-accounts.service';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
 import { encryptSecret } from '../../common/security/crypto.util';
 import { CreateRepositoryDto, UpdateRepositoryConfigDto } from './dto/repository.dto';
+
+const REPO_OWNERSHIP_INCLUDE = {
+  addedBy: { select: { id: true, githubLogin: true, name: true, avatarUrl: true } },
+  githubAccount: { select: { login: true } },
+};
+
+/** Admins manage every repository; developers manage the ones they added. */
+function assertCanManage(repo: { addedById: string | null; fullName: string }, auth?: AuthPrincipal) {
+  if (!auth || hasRole(auth.role, Role.ADMIN)) return;
+  if (auth.userId && repo.addedById === auth.userId) return;
+  throw new ForbiddenException(`Only admins or the developer who added ${repo.fullName} can change it.`);
+}
 
 function sanitizeRepository<T extends { webhookSecret?: string | null }>(repo: T) {
   const { webhookSecret, ...rest } = repo;
@@ -25,13 +43,19 @@ function sanitizeRepository<T extends { webhookSecret?: string | null }>(repo: T
 @ApiTags('Repositories')
 @Controller('repositories')
 export class RepositoriesController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly githubAccounts: GitHubAccountsService,
+  ) {}
 
-  @ApiOperation({ summary: 'List all registered repositories' })
+  @ApiOperation({ summary: 'List all registered repositories (mine=true: the ones I added)' })
   @Get()
-  async findAll() {
+  async findAll(@Query('mine') mine?: string, @Req() req?: any) {
+    const userId: string | undefined = req?.auth?.userId;
     const repos = await this.prisma.repository.findMany({
+      where: mine === 'true' ? { addedById: userId ?? '__none__' } : undefined,
       include: {
+        ...REPO_OWNERSHIP_INCLUDE,
         config: true,
         _count: {
           select: {
@@ -52,6 +76,7 @@ export class RepositoriesController {
     const repo = await this.prisma.repository.findUnique({
       where: { id },
       include: {
+        ...REPO_OWNERSHIP_INCLUDE,
         config: true,
         commits: { take: 10, orderBy: { createdAt: 'desc' } },
         taskSuggestions: { take: 10, orderBy: { createdAt: 'desc' } },
@@ -63,9 +88,9 @@ export class RepositoriesController {
     return sanitizeRepository(repo);
   }
 
-  @ApiOperation({ summary: 'Register a new GitHub repository' })
+  @ApiOperation({ summary: 'Register a GitHub repository by name and webhook secret (admin)' })
   @Post()
-  async create(@Body() body: CreateRepositoryDto) {
+  async create(@Body() body: CreateRepositoryDto, @Req() req?: any) {
     const existing = await this.prisma.repository.findUnique({
       where: { fullName: body.fullName },
     });
@@ -85,6 +110,7 @@ export class RepositoriesController {
         owner,
         name,
         webhookSecret: encryptedSecret,
+        addedById: req?.auth?.userId ?? null,
         config: {
           create: {
             targetListId: body.targetListId || null,
@@ -101,10 +127,16 @@ export class RepositoriesController {
   }
 
   @ApiOperation({ summary: 'Update repository integration config' })
+  @MinRole(Role.DEVELOPER)
   @Patch(':id/config')
-  async updateConfig(@Param('id') id: string, @Body() body: UpdateRepositoryConfigDto) {
+  async updateConfig(
+    @Param('id') id: string,
+    @Body() body: UpdateRepositoryConfigDto,
+    @Req() req?: any,
+  ) {
     const repo = await this.prisma.repository.findUnique({ where: { id } });
     if (!repo) throw new NotFoundException(`Repository ${id} not found`);
+    assertCanManage(repo, req?.auth);
 
     return this.prisma.repositoryConfig.upsert({
       where: { repositoryId: id },
@@ -117,10 +149,12 @@ export class RepositoriesController {
   }
 
   @ApiOperation({ summary: 'Toggle repository active state' })
+  @MinRole(Role.DEVELOPER)
   @Patch(':id/toggle')
-  async toggleActive(@Param('id') id: string) {
+  async toggleActive(@Param('id') id: string, @Req() req?: any) {
     const repo = await this.prisma.repository.findUnique({ where: { id } });
     if (!repo) throw new NotFoundException('Repository not found');
+    assertCanManage(repo, req?.auth);
 
     const updated = await this.prisma.repository.update({
       where: { id },
@@ -130,10 +164,15 @@ export class RepositoriesController {
   }
 
   @ApiOperation({ summary: 'Delete a registered repository' })
+  @MinRole(Role.DEVELOPER)
   @Delete(':id')
-  async remove(@Param('id') id: string) {
+  async remove(@Param('id') id: string, @Req() req?: any) {
     const repo = await this.prisma.repository.findUnique({ where: { id } });
     if (!repo) throw new NotFoundException('Repository not found');
+    assertCanManage(repo, req?.auth);
+
+    // Take down the webhook GCB created, so GitHub stops sending deliveries that would fail
+    await this.githubAccounts.removeWebhookFor(repo);
 
     const deleted = await this.prisma.repository.delete({ where: { id } });
     return sanitizeRepository(deleted);

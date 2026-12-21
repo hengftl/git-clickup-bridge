@@ -39,12 +39,24 @@ export class GitHubCatchUpService implements OnModuleInit, OnModuleDestroy {
     private readonly webhooksService: WebhooksService,
   ) {}
 
-  /** On when GITHUB_TOKEN is set, unless GITHUB_CATCHUP_ENABLED says otherwise. */
+  /**
+   * On when GITHUB_TOKEN is set or GitHub sign-in is configured (linked accounts bring their own
+   * tokens), unless GITHUB_CATCHUP_ENABLED says otherwise.
+   */
   isEnabled(): boolean {
     const flag = process.env.GITHUB_CATCHUP_ENABLED?.trim().toLowerCase();
     if (flag === 'true') return true;
     if (flag === 'false') return false;
-    return Boolean(process.env.GITHUB_TOKEN?.trim());
+    return Boolean(process.env.GITHUB_TOKEN?.trim() || process.env.GITHUB_OAUTH_CLIENT_ID?.trim());
+  }
+
+  /**
+   * A repository is checked when some token can read it. Without one GitHub allows only 60
+   * requests an hour, so unauthenticated checks run only when explicitly enabled.
+   */
+  private canCheck(repo: { githubAccountId?: string | null }): boolean {
+    if (process.env.GITHUB_TOKEN?.trim() || repo.githubAccountId) return true;
+    return process.env.GITHUB_CATCHUP_ENABLED?.trim().toLowerCase() === 'true';
   }
 
   private intervalMinutes(): number {
@@ -109,6 +121,7 @@ export class GitHubCatchUpService implements OnModuleInit, OnModuleDestroy {
       result.repositories = repos.length;
 
       for (const repo of repos) {
+        if (!this.canCheck(repo)) continue;
         // Never reach back before the repository was registered
         const repoSince = repo.createdAt > since ? repo.createdAt : since;
         const branches = (repo.config?.branchFilters ?? DEFAULT_BRANCH_FILTERS).filter(
@@ -117,7 +130,12 @@ export class GitHubCatchUpService implements OnModuleInit, OnModuleDestroy {
 
         for (const branch of branches) {
           if (budget <= 0) break;
-          const commits = await this.githubDiffService.listBranchCommits(repo.fullName, branch, repoSince);
+          const commits = await this.githubDiffService.listBranchCommits(
+            repo.fullName,
+            branch,
+            repoSince,
+            ...(repo.githubAccountId ? [repo.githubAccountId] : []),
+          );
           if (!commits) continue;
           result.branchesChecked++;
           if (commits.length === 0) continue;
@@ -140,7 +158,7 @@ export class GitHubCatchUpService implements OnModuleInit, OnModuleDestroy {
                 {
                   id: c.sha,
                   message: c.message,
-                  author: { name: c.authorName, email: c.authorEmail },
+                  author: { name: c.authorName, email: c.authorEmail, username: c.authorLogin },
                   url: c.url,
                 },
                 branch,

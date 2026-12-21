@@ -14,8 +14,16 @@ import {
   parseCookies,
   sessionTtlSeconds,
   signSession,
+  verifySession,
 } from '../../common/security/session.util';
-import { GitHubOAuthService } from './github-oauth.service';
+import {
+  AccountLinkError,
+  GitHubOAuthService,
+  REPO_ACCESS_SCOPES,
+  SIGN_IN_SCOPES,
+} from './github-oauth.service';
+
+type OAuthIntent = 'login' | 'link';
 
 const STATE_TTL_SECONDS = 10 * 60;
 const STATE_COOKIE_PATH = '/api/auth';
@@ -42,17 +50,43 @@ export class AuthController {
 
   @Public()
   @Get('github')
-  @ApiOperation({ summary: 'Start "Sign in with GitHub" (browser redirect)' })
-  startGithubLogin(@Req() req: Request, @Res() res: Response) {
+  @ApiOperation({
+    summary:
+      'Start "Sign in with GitHub", or with intent=link add another GitHub account (with repository access) to the signed-in user (browser redirect)',
+  })
+  startGithubLogin(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query('intent') intentParam?: string,
+    @Query('login') login?: string,
+  ) {
     const appUrl = this.github.appUrl(req);
     if (!this.github.isEnabled()) {
       return res.redirect(302, `${appUrl}/?auth_error=github_not_configured`);
     }
 
-    // Random state, remembered in a short-lived cookie and checked on the way back (CSRF)
+    const intent: OAuthIntent = intentParam === 'link' ? 'link' : 'login';
+    if (intent === 'link' && !verifySession(parseCookies(req.headers.cookie)[SESSION_COOKIE])) {
+      return res.redirect(302, `${appUrl}/?auth_error=sign_in_first`);
+    }
+
+    // Random state, remembered with the intent in a short-lived cookie and checked on the way
+    // back (CSRF). The intent is read from the cookie, never from the callback URL.
     const state = crypto.randomBytes(32).toString('hex');
-    res.setHeader('Set-Cookie', buildCookie(OAUTH_STATE_COOKIE, state, STATE_TTL_SECONDS, STATE_COOKIE_PATH));
-    return res.redirect(302, this.github.authorizeUrl(state, this.github.callbackUrl(appUrl)));
+    res.setHeader(
+      'Set-Cookie',
+      buildCookie(OAUTH_STATE_COOKIE, `${state}.${intent}`, STATE_TTL_SECONDS, STATE_COOKIE_PATH),
+    );
+    const safeLogin = login && /^[A-Za-z0-9-]{1,39}$/.test(login) ? login : undefined;
+    return res.redirect(
+      302,
+      this.github.authorizeUrl(state, this.github.callbackUrl(appUrl), {
+        scope: intent === 'link' ? REPO_ACCESS_SCOPES : SIGN_IN_SCOPES,
+        // Without the picker GitHub silently reuses the account signed in on github.com
+        selectAccount: intent === 'link' && !safeLogin,
+        login: safeLogin,
+      }),
+    );
   }
 
   @Public()
@@ -75,16 +109,45 @@ export class AuthController {
     if (!this.github.isEnabled()) return fail('github_not_configured');
     if (error) return fail(error === 'access_denied' ? 'access_denied' : 'github_error');
 
-    const expectedState = parseCookies(req.headers.cookie)[OAUTH_STATE_COOKIE];
+    const cookies = parseCookies(req.headers.cookie);
+    const [expectedState, storedIntent] = (cookies[OAUTH_STATE_COOKIE] || '').split('.');
     if (!code || !state || !expectedState || !safeCompareStrings(state, expectedState)) {
       this.logger.warn('GitHub sign-in rejected: missing or mismatched OAuth state.');
       return fail('invalid_state');
     }
+    const intent: OAuthIntent = storedIntent === 'link' ? 'link' : 'login';
+    const ipAddress = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || null;
+
+    if (intent === 'link') {
+      const userId = verifySession(cookies[SESSION_COOKIE]);
+      if (!userId) return fail('sign_in_first');
+      try {
+        const { accessToken, scopes } = await this.github.exchangeCode(code, this.github.callbackUrl(appUrl));
+        const profile = await this.github.fetchProfile(accessToken);
+        const { account, created } = await this.github.linkAccount(userId, profile, accessToken, scopes);
+        await this.prisma.auditLog.create({
+          data: {
+            userId,
+            action: created ? 'GITHUB_ACCOUNT_LINKED' : 'GITHUB_ACCOUNT_TOKEN_REFRESHED',
+            entityType: 'GitHubAccount',
+            entityId: account.id,
+            details: { githubLogin: account.login, scopes },
+            ipAddress,
+          },
+        });
+        res.setHeader('Set-Cookie', clearState);
+        return res.redirect(302, `${appUrl}/?linked=${encodeURIComponent(account.login)}`);
+      } catch (err: any) {
+        if (err instanceof AccountLinkError) return fail(err.code);
+        this.logger.error(`Linking a GitHub account failed: ${err.message}`);
+        return fail('link_failed');
+      }
+    }
 
     try {
-      const accessToken = await this.github.exchangeCode(code, this.github.callbackUrl(appUrl));
+      const { accessToken } = await this.github.exchangeCode(code, this.github.callbackUrl(appUrl));
       const profile = await this.github.fetchProfile(accessToken);
-      const { user, created } = await this.github.upsertUser(profile);
+      const { user, created } = await this.github.signIn(profile);
 
       await this.prisma.auditLog.create({
         data: {
@@ -92,8 +155,8 @@ export class AuthController {
           action: created ? 'USER_REGISTERED' : 'USER_LOGIN',
           entityType: 'User',
           entityId: user.id,
-          details: { githubLogin: user.githubLogin, role: user.role },
-          ipAddress: String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || null,
+          details: { githubLogin: profile.login, role: user.role },
+          ipAddress,
         },
       });
 

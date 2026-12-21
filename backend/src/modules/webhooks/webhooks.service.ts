@@ -223,7 +223,7 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     const payloadFiles: string[] = [...(c.added || []), ...(c.modified || []), ...(c.removed || [])];
     const enableDiffAnalysis = repo.config?.enableDiffAnalysis !== false;
     const diffStats = enableDiffAnalysis
-      ? await this.githubDiffService.fetchCommitDiff(repo.fullName, c.id)
+      ? await this.githubDiffService.fetchCommitDiff(repo.fullName, c.id, repo.githubAccountId)
       : null;
 
     const commitRecord = await this.prisma.commit.upsert({
@@ -233,6 +233,7 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
         message: c.message,
         authorName: c.author?.name || c.author?.username,
         authorEmail: c.author?.email,
+        authorLogin: c.author?.username || c.author?.login || null,
         branch,
         url: c.url,
         repositoryId: repo.id,
@@ -300,7 +301,7 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
 
     const enableDiffAnalysis = repo.config?.enableDiffAnalysis !== false;
     const diffStats = enableDiffAnalysis
-      ? await this.githubDiffService.fetchCommitDiff(repo.fullName, pr.head.sha)
+      ? await this.githubDiffService.fetchCommitDiff(repo.fullName, pr.head.sha, repo.githubAccountId)
       : null;
     const message = `${pullRequestMessagePrefix(pr.number)} ${pr.title}\n\n${pr.body || ''}`;
 
@@ -310,6 +311,7 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
         sha: pr.head.sha,
         message,
         authorName: pr.user?.login,
+        authorLogin: pr.user?.login || null,
         branch: pr.head?.ref || 'unknown',
         url: pr.html_url,
         repositoryId: repo.id,

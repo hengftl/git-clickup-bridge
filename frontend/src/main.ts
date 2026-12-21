@@ -19,6 +19,9 @@ interface Repository {
   fullName: string;
   isActive: boolean;
   createdAt: string;
+  addedById?: string | null;
+  addedBy?: { id: string; githubLogin: string | null; name: string | null; avatarUrl: string | null } | null;
+  githubAccount?: { login: string } | null;
   config?: {
     operatingMode: string;
     targetListId?: string;
@@ -92,6 +95,44 @@ function hasRole(required: AuthUser['role']): boolean {
 }
 const isAdmin = () => hasRole('ADMIN');
 const canReview = () => hasRole('DEVELOPER');
+/** Admins manage every repository; developers manage the ones they added. */
+const canManage = (r: Repository) => isAdmin() || (!!me?.userId && r.addedById === me.userId);
+const isSignedInUser = () => me?.kind === 'user';
+
+interface LinkedAccount {
+  id: string;
+  login: string;
+  name: string | null;
+  avatarUrl: string | null;
+  isPrimary: boolean;
+  hasRepoAccess: boolean;
+  repositoryCount: number;
+}
+
+interface GitHubRepo {
+  githubRepoId: string;
+  fullName: string;
+  private: boolean;
+  description: string | null;
+  htmlUrl: string;
+  pushedAt: string | null;
+  canConnect: boolean;
+  registeredRepositoryId: string | null;
+}
+
+let linkedAccounts: LinkedAccount[] = [];
+let showImport = false;
+let importAccountId = '';
+let importRepos: GitHubRepo[] | null = null;
+let importLoading = false;
+let importError = '';
+let repoScope: 'all' | 'mine' = 'all';
+let reviewScope: 'all' | 'mine' = 'all';
+
+/** "Link another account" / "Grant repo access" go through the browser, not fetch. */
+function linkAccountUrl(login?: string): string {
+  return `${API_BASE}/auth/github?intent=link${login ? `&login=${encodeURIComponent(login)}` : ''}`;
+}
 /** Tailwind class that hides a control the signed-in user isn't allowed to use. */
 const adminOnly = () => (isAdmin() ? '' : 'hidden ');
 
@@ -100,6 +141,9 @@ const AUTH_ERROR_MESSAGES: Record<string, string> = {
   access_denied: 'GitHub sign-in was cancelled.',
   invalid_state: 'The sign-in link expired or was opened in another browser. Please try again.',
   login_failed: 'GitHub sign-in failed. Please try again.',
+  account_in_use: 'That GitHub account is already linked to another GCB user. Ask them (or an admin) to unlink it first.',
+  link_failed: "Couldn't link the GitHub account. Please try again.",
+  sign_in_first: 'Sign in first, then link another GitHub account from Settings.',
   github_error: 'GitHub reported an error during sign-in. Please try again.',
 };
 
@@ -115,6 +159,27 @@ function takeAuthErrorFromUrl(): string {
 }
 
 let authErrorMessage = takeAuthErrorFromUrl();
+
+/** Reads ?linked=<login> left by a successful link, and removes it from the address bar. */
+function takeLinkedFromUrl(): string {
+  const params = new URLSearchParams(window.location.search);
+  const login = params.get('linked');
+  if (!login) return '';
+  params.delete('linked');
+  const query = params.toString();
+  window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash);
+  return login;
+}
+
+let noticeMessage = '';
+const justLinked = takeLinkedFromUrl();
+if (justLinked) {
+  noticeMessage = `GitHub account @${justLinked} is linked with repository access. Add its repositories from the Repositories tab.`;
+  currentTab = 'settings';
+}
+if (authErrorMessage && ['account_in_use', 'link_failed'].some(code => authErrorMessage === AUTH_ERROR_MESSAGES[code])) {
+  currentTab = 'settings';
+}
 
 const API_TOKEN_STORAGE_KEY = 'gcb_api_token';
 
@@ -208,6 +273,7 @@ async function init() {
       loadSuggestions(),
       loadSettings(),
       isAdmin() ? loadUsers() : Promise.resolve(),
+      loadLinkedAccounts(),
     ]);
   } catch (e: any) {
     console.error('Data load error:', e);
@@ -224,11 +290,31 @@ async function loadDashboard() {
 }
 
 async function loadRepositories() {
-  repositories = await fetchJson<Repository[]>('/repositories');
+  repositories = await fetchJson<Repository[]>(`/repositories${repoScope === 'mine' ? '?mine=true' : ''}`);
+}
+
+async function loadLinkedAccounts() {
+  linkedAccounts = isSignedInUser() ? await fetchJson<LinkedAccount[]>('/github/accounts') : [];
+}
+
+async function loadImportRepos() {
+  if (!importAccountId) return;
+  importLoading = true;
+  importError = '';
+  importRepos = null;
+  render();
+  try {
+    importRepos = await fetchJson<GitHubRepo[]>(`/github/accounts/${importAccountId}/repos`);
+  } catch (err: any) {
+    importError = err.message;
+  } finally {
+    importLoading = false;
+    render();
+  }
 }
 
 async function loadSuggestions() {
-  suggestions = await fetchJson<Suggestion[]>('/review/suggestions');
+  suggestions = await fetchJson<Suggestion[]>(`/review/suggestions${reviewScope === 'mine' ? '?mine=true' : ''}`);
 }
 
 async function loadSettings() {
@@ -297,6 +383,7 @@ function render() {
 
     <!-- Main Content Area -->
     <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      ${renderNotices()}
       ${renderContent()}
     </main>
 
@@ -474,10 +561,19 @@ function renderRepositories(): string {
           <h2 class="text-xl font-bold text-white">Connected Repositories</h2>
           <p class="text-xs text-slate-400 mt-1">Manage GitHub repositories and configure per-repository ClickUp target lists.</p>
         </div>
-        <button id="btn-add-repo" class="${adminOnly()}px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
-          + Register Repository
-        </button>
+        <div class="flex items-center gap-2">
+          ${isSignedInUser() ? scopeToggle('repo', repoScope) : ''}
+          ${isSignedInUser() && canReview() ? `
+            <button id="btn-import-open" class="px-4 py-2 bg-white hover:bg-slate-200 text-slate-900 font-semibold text-xs rounded-xl transition flex items-center gap-1.5">
+              ${GITHUB_ICON} Add from GitHub
+            </button>` : ''}
+          <button id="btn-add-repo" class="${adminOnly()}px-4 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-brand-600/30 transition">
+            + Register Manually
+          </button>
+        </div>
       </div>
+
+      ${showImport ? renderImportPanel() : ''}
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         ${repositories.map(r => `
@@ -490,9 +586,14 @@ function renderRepositories(): string {
                     ${r.isActive ? 'ACTIVE' : 'PAUSED'}
                   </span>
                 </div>
+                ${r.addedBy?.githubLogin || r.githubAccount?.login ? `
+                <p class="text-[11px] text-slate-500 mt-1">
+                  ${r.addedBy?.githubLogin ? `Managed by <strong class="text-slate-300">@${escapeHtml(r.addedBy.githubLogin)}</strong>${r.addedById === me?.userId ? ' (you)' : ''}` : ''}
+                  ${r.githubAccount?.login ? ` · via GitHub account <strong class="text-slate-300">@${escapeHtml(r.githubAccount.login)}</strong>` : ''}
+                </p>` : ''}
                 <p class="text-xs text-slate-400 mt-1">Mode: <strong class="text-indigo-400">${r.config?.operatingMode || 'AUTOMATIC'}</strong> | Min Confidence: <strong>${((r.config?.autoApproveMinScore || 0.8) * 100).toFixed(0)}%</strong></p>
               </div>
-              <button data-toggle-repo="${r.id}" class="${adminOnly()}text-xs px-2.5 py-1 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 rounded-lg">
+              <button data-toggle-repo="${r.id}" class="${canManage(r) ? '' : 'hidden '}text-xs px-2.5 py-1 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 rounded-lg">
                 ${r.isActive ? 'Pause' : 'Activate'}
               </button>
             </div>
@@ -519,9 +620,12 @@ function renderRepositories(): string {
 
             <div class="mt-4 flex items-center justify-between text-xs">
               <span class="text-slate-500 text-[11px]">List ID: <code class="text-slate-300">${escapeHtml(r.config?.targetListId || 'Not configured')}</code></span>
-              <button data-edit-repo="${escapeHtml(r.id)}" class="${adminOnly()}text-xs text-brand-400 hover:text-brand-300 font-semibold">
-                Configure List & Rules &rarr;
-              </button>
+              <div class="flex items-center gap-3 ${canManage(r) ? '' : 'hidden'}">
+                <button data-delete-repo="${escapeHtml(r.id)}" data-repo-name="${escapeHtml(r.fullName)}" class="text-xs text-rose-400 hover:text-rose-300 font-semibold">Remove</button>
+                <button data-edit-repo="${escapeHtml(r.id)}" class="text-xs text-brand-400 hover:text-brand-300 font-semibold">
+                  Configure List & Rules &rarr;
+                </button>
+              </div>
             </div>
           </div>
         `).join('')}
@@ -529,7 +633,7 @@ function renderRepositories(): string {
 
       ${repositories.length === 0 ? `
         <div class="text-center py-16 bg-slate-950/40 border border-dashed border-slate-800 rounded-2xl">
-          <p class="text-slate-400 text-sm">No repositories connected yet.</p>
+          <p class="text-slate-400 text-sm">${repoScope === 'mine' ? "You haven't added any repositories yet." : 'No repositories connected yet.'}</p>
           <button id="btn-add-repo-empty" class="${adminOnly()}mt-3 px-4 py-2 bg-brand-600 text-white font-semibold text-xs rounded-xl">Register your first repository</button>
         </div>
       ` : ''}
@@ -545,8 +649,11 @@ function renderReview(): string {
   return `
     <div class="space-y-6">
       <div>
-        <h2 class="text-xl font-bold text-white">Task Review Center</h2>
-        <p class="text-xs text-slate-400 mt-1">Review AI-synthesized task suggestions, edit proposed descriptions, and approve or reject synchronizations.</p>
+        <div class="flex items-center justify-between gap-3">
+          <h2 class="text-xl font-bold text-white">Task Review Center</h2>
+          ${isSignedInUser() ? scopeToggle('review', reviewScope) : ''}
+        </div>
+        <p class="text-xs text-slate-400 mt-1">Review AI-synthesized task suggestions, edit proposed descriptions, and approve or reject synchronizations.${reviewScope === 'mine' ? ' Showing commits by any of your linked GitHub accounts, and your repositories.' : ''}</p>
       </div>
 
       <div class="space-y-4">
@@ -812,6 +919,8 @@ function renderSettings(): string {
         </div>
       </div>
 
+      ${isSignedInUser() ? renderLinkedAccounts() : ''}
+
       ${isAdmin() ? renderTeam() : ''}
 
       <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6 space-y-4">
@@ -883,6 +992,119 @@ function renderUserChip(): string {
       ${me.kind !== 'anonymous' ? `<button id="btn-sign-out" class="ml-1 text-[11px] text-slate-400 hover:text-white">Sign out</button>` : ''}
     </div>
   `;
+}
+
+function renderNotices(): string {
+  if (!noticeMessage && !authErrorMessage) return '';
+  const ok = Boolean(noticeMessage);
+  return `
+    <div class="mb-6 p-3 rounded-xl text-xs flex items-center justify-between gap-3 ${ok ? 'bg-emerald-950/60 border border-emerald-800 text-emerald-300' : 'bg-rose-950/60 border border-rose-800 text-rose-300'}">
+      <span>${escapeHtml(noticeMessage || authErrorMessage)}</span>
+      <button id="btn-dismiss-notice" class="text-slate-400 hover:text-white">✕</button>
+    </div>
+  `;
+}
+
+function scopeToggle(kind: 'repo' | 'review', value: 'all' | 'mine'): string {
+  const btn = (v: 'all' | 'mine', label: string) => `
+    <button data-${kind}-scope="${v}" class="px-3 py-1.5 text-xs font-semibold rounded-lg transition ${value === v ? 'bg-brand-600 text-white' : 'text-slate-400 hover:text-white'}">${label}</button>`;
+  return `<div class="flex bg-slate-900 border border-slate-800 rounded-xl p-0.5">${btn('all', 'All')}${btn('mine', 'Mine')}</div>`;
+}
+
+function renderLinkedAccounts(): string {
+  return `
+    <div class="bg-slate-950/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 class="text-base font-bold text-white">My GitHub Accounts</h3>
+          <p class="text-xs text-slate-400 mt-1">Link every GitHub account you work with (e.g. a work and a personal one). You can sign in with any of them, their commits show up under <strong>Mine</strong>, and you can add their repositories to GCB.</p>
+        </div>
+        <a href="${linkAccountUrl()}" class="shrink-0 flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-200 text-slate-900 font-semibold text-xs rounded-xl">${GITHUB_ICON} Link another account</a>
+      </div>
+      <div class="space-y-2">
+        ${linkedAccounts.map(a => `
+          <div class="flex items-center justify-between p-3 bg-slate-900 rounded-xl text-xs gap-3">
+            <div class="flex items-center gap-2 min-w-0">
+              ${a.avatarUrl ? `<img src="${sanitizeExternalUrl(a.avatarUrl)}" alt="" class="h-8 w-8 rounded-full" />` : ''}
+              <div class="min-w-0">
+                <span class="font-semibold text-white block truncate">@${escapeHtml(a.login)}
+                  ${a.isPrimary ? '<span class="ml-1 px-1.5 py-0.5 bg-brand-500/20 text-brand-300 rounded text-[10px]">Primary</span>' : ''}
+                </span>
+                <span class="text-[11px] ${a.hasRepoAccess ? 'text-emerald-400' : 'text-slate-500'}">
+                  ${a.hasRepoAccess ? `✓ Repository access${a.repositoryCount ? ` · ${a.repositoryCount} repositor${a.repositoryCount === 1 ? 'y' : 'ies'} in GCB` : ''}` : 'Sign-in only (no repository access)'}
+                </span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${a.hasRepoAccess
+                ? `<button data-remove-access="${escapeHtml(a.id)}" data-login="${escapeHtml(a.login)}" class="px-2.5 py-1 text-slate-400 hover:text-white">Remove access</button>`
+                : `<a href="${linkAccountUrl(a.login)}" class="px-2.5 py-1 bg-brand-600 hover:bg-brand-500 text-white font-semibold rounded-lg">Grant repo access</a>`}
+              ${a.isPrimary ? '' : `<button data-unlink-account="${escapeHtml(a.id)}" data-login="${escapeHtml(a.login)}" class="px-2.5 py-1 text-rose-400 hover:text-rose-300">Unlink</button>`}
+            </div>
+          </div>
+        `).join('')}
+      </div>
+      <p class="text-[11px] text-slate-500 leading-relaxed">
+        Linking opens GitHub's account picker. If your other account isn't listed, add it on github.com first (profile menu &rarr; <em>Add account</em>), then link again.
+        Repository access lets GCB list your repositories and create its webhook on the ones you administer. The token is stored encrypted and revoked when you remove it.
+      </p>
+    </div>
+  `;
+}
+
+function renderImportPanel(): string {
+  const withAccess = linkedAccounts.filter(a => a.hasRepoAccess);
+  const header = `
+    <div class="flex items-center justify-between">
+      <h3 class="text-base font-bold text-white">Add repositories from GitHub</h3>
+      <button id="btn-import-close" class="text-slate-400 hover:text-white text-xs">Close ✕</button>
+    </div>`;
+
+  if (withAccess.length === 0) {
+    return `
+      <div class="bg-slate-950/80 border border-slate-700 rounded-2xl p-6 space-y-4">
+        ${header}
+        <p class="text-xs text-slate-400">None of your GitHub accounts has given GCB repository access yet.</p>
+        <div class="flex flex-wrap gap-2">
+          ${linkedAccounts.map(a => `<a href="${linkAccountUrl(a.login)}" class="px-3 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-lg">Grant repo access for @${escapeHtml(a.login)}</a>`).join('')}
+          <a href="${linkAccountUrl()}" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-lg">Link another account</a>
+        </div>
+      </div>`;
+  }
+
+  const rows = (importRepos || []).map(r => {
+    const action = r.registeredRepositoryId
+      ? '<span class="text-emerald-400 font-semibold">In GCB ✓</span>'
+      : r.canConnect
+        ? `<button data-connect-repo="${escapeHtml(r.fullName)}" class="px-3 py-1 bg-brand-600 hover:bg-brand-500 text-white font-semibold rounded-lg">Add</button>`
+        : '<span class="text-slate-500" title="Only repository admins can add the webhook">Needs admin</span>';
+    return `
+      <div data-import-row="${escapeHtml(r.fullName.toLowerCase())}" class="flex items-center justify-between p-3 bg-slate-900 rounded-xl text-xs gap-3">
+        <div class="min-w-0">
+          <a href="${sanitizeExternalUrl(r.htmlUrl)}" target="_blank" rel="noopener" class="font-mono font-semibold text-white hover:underline">${escapeHtml(r.fullName)}</a>
+          ${r.private ? '<span class="ml-1 px-1.5 py-0.5 bg-slate-800 text-slate-400 rounded text-[10px]">private</span>' : ''}
+          ${r.description ? `<p class="text-[11px] text-slate-500 truncate">${escapeHtml(r.description)}</p>` : ''}
+        </div>
+        <div class="shrink-0">${action}</div>
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="bg-slate-950/80 border border-slate-700 rounded-2xl p-6 space-y-4">
+      ${header}
+      <div class="flex flex-wrap items-center gap-2">
+        <select id="import-account" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white">
+          ${withAccess.map(a => `<option value="${escapeHtml(a.id)}" ${a.id === importAccountId ? 'selected' : ''}>@${escapeHtml(a.login)}</option>`).join('')}
+        </select>
+        <input id="import-filter" type="search" placeholder="Filter repositories…" class="flex-1 min-w-[10rem] bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-brand-500" />
+        <input id="import-list-id" type="text" placeholder="ClickUp list ID (optional)" class="w-48 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-brand-500" />
+      </div>
+      <p class="text-[11px] text-slate-500">Adding a repository creates GCB's webhook on GitHub (push and pull request events) with a new secret. You'll manage the repositories you add.</p>
+      ${importLoading ? '<p class="text-xs text-slate-400">Loading repositories from GitHub…</p>' : ''}
+      ${importError ? `<p class="text-xs text-rose-400">${escapeHtml(importError)}</p>` : ''}
+      ${importRepos && importRepos.length === 0 ? '<p class="text-xs text-slate-400">No repositories found for this account.</p>' : ''}
+      <div class="space-y-2 max-h-[28rem] overflow-y-auto">${rows}</div>
+    </div>`;
 }
 
 function renderTeam(): string {
@@ -985,6 +1207,112 @@ function setupEvents() {
       render();
     });
   }
+
+  // Dismiss a notice
+  document.getElementById('btn-dismiss-notice')?.addEventListener('click', () => {
+    noticeMessage = '';
+    authErrorMessage = '';
+    render();
+  });
+
+  // Mine / All
+  document.querySelectorAll<HTMLElement>('[data-repo-scope]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      repoScope = btn.dataset.repoScope === 'mine' ? 'mine' : 'all';
+      await loadRepositories();
+      render();
+    });
+  });
+  document.querySelectorAll<HTMLElement>('[data-review-scope]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      reviewScope = btn.dataset.reviewScope === 'mine' ? 'mine' : 'all';
+      await loadSuggestions();
+      render();
+    });
+  });
+
+  // Add from GitHub
+  document.getElementById('btn-import-open')?.addEventListener('click', async () => {
+    showImport = true;
+    await loadLinkedAccounts();
+    const withAccess = linkedAccounts.filter(a => a.hasRepoAccess);
+    if (!withAccess.some(a => a.id === importAccountId)) importAccountId = withAccess[0]?.id || '';
+    render();
+    if (importAccountId && !importRepos) await loadImportRepos();
+  });
+  document.getElementById('btn-import-close')?.addEventListener('click', () => {
+    showImport = false;
+    render();
+  });
+  document.getElementById('import-account')?.addEventListener('change', async (e) => {
+    importAccountId = (e.target as HTMLSelectElement).value;
+    await loadImportRepos();
+  });
+  document.getElementById('import-filter')?.addEventListener('input', (e) => {
+    // Filter in place: re-rendering would steal the input's focus
+    const q = (e.target as HTMLInputElement).value.trim().toLowerCase();
+    document.querySelectorAll<HTMLElement>('[data-import-row]').forEach(row => {
+      row.style.display = !q || (row.dataset.importRow || '').includes(q) ? '' : 'none';
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-connect-repo]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const fullName = btn.dataset.connectRepo;
+      if (!fullName || !importAccountId) return;
+      const listId = (document.getElementById('import-list-id') as HTMLInputElement | null)?.value.trim();
+      btn.disabled = true;
+      btn.innerText = 'Adding…';
+      try {
+        const created: any = await fetchJson(`/github/accounts/${importAccountId}/repos`, {
+          method: 'POST',
+          body: JSON.stringify({ fullName, ...(listId ? { targetListId: listId } : {}) }),
+        });
+        const repo = importRepos?.find(r => r.fullName === fullName);
+        if (repo) repo.registeredRepositoryId = created?.id || 'added';
+        await Promise.all([loadRepositories(), loadLinkedAccounts()]);
+        render();
+      } catch (err: any) {
+        btn.disabled = false;
+        btn.innerText = 'Add';
+        alert(`Couldn't add ${fullName}: ${err.message}`);
+      }
+    });
+  });
+
+  // Remove a repository (managers and admins)
+  document.querySelectorAll<HTMLElement>('[data-delete-repo]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.deleteRepo;
+      const name = btn.dataset.repoName || 'this repository';
+      if (!id || !confirm(`Remove ${name} from GCB? Its commits, suggestions and sync history in GCB are deleted, and the webhook GCB created on GitHub is removed. Tasks already in ClickUp stay.`)) return;
+      await fetchJson(`/repositories/${id}`, { method: 'DELETE' });
+      importRepos = null;
+      await Promise.all([loadRepositories(), loadLinkedAccounts()]);
+      render();
+    });
+  });
+
+  // Linked GitHub accounts
+  document.querySelectorAll<HTMLElement>('[data-remove-access]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.removeAccess;
+      if (!id || !confirm(`Remove GCB's repository access for @${btn.dataset.login}? Repositories added with it keep their webhooks, but GCB can no longer read their diffs with this account.`)) return;
+      await fetchJson(`/github/accounts/${id}/token`, { method: 'DELETE' });
+      importRepos = null;
+      await loadLinkedAccounts();
+      render();
+    });
+  });
+  document.querySelectorAll<HTMLElement>('[data-unlink-account]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.unlinkAccount;
+      if (!id || !confirm(`Unlink @${btn.dataset.login}? You won't be able to sign in with it, and its commits no longer count as yours.`)) return;
+      await fetchJson(`/github/accounts/${id}`, { method: 'DELETE' });
+      importRepos = null;
+      await loadLinkedAccounts();
+      render();
+    });
+  });
 
   // Change a team member's role (admin)
   document.querySelectorAll<HTMLSelectElement>('[data-user-role]').forEach(select => {

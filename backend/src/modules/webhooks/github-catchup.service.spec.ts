@@ -36,8 +36,27 @@ describe('GitHubCatchUpService', () => {
   });
 
   const origEnv = { ...process.env };
+  beforeEach(() => {
+    process.env.GITHUB_TOKEN = 'server-token';
+  });
   afterEach(() => {
     process.env = { ...origEnv };
+  });
+
+  it('skips repositories no token can read, unless catch-up is explicitly enabled', async () => {
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.GITHUB_CATCHUP_ENABLED;
+    const { service, githubDiffService } = makeService();
+    await service.runCatchUp();
+    expect(githubDiffService.listBranchCommits).not.toHaveBeenCalled();
+  });
+
+  it("reads a repository with the token of the linked account that added it", async () => {
+    delete process.env.GITHUB_TOKEN;
+    const { service, githubDiffService, prisma } = makeService();
+    prisma.repository.findMany.mockResolvedValue([{ ...repo, githubAccountId: 'acc-1' }]);
+    await service.runCatchUp();
+    expect(githubDiffService.listBranchCommits).toHaveBeenCalledWith('acme/app', 'main', expect.any(Date), 'acc-1');
   });
 
   it('processes only commits that have no suggestion yet, on exact-name branches', async () => {
