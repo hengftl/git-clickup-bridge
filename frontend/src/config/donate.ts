@@ -27,15 +27,15 @@ function envStr(key: string, fallback = ''): string {
 export const DONATE_CONFIG: DonateConfig = {
   repoUrl: 'https://github.com/hengftl/git-clickup-bridge',
   githubSponsorsUrl: envStr('VITE_DONATE_GITHUB_SPONSORS_URL', 'https://github.com/sponsors/hengftl'),
-  buyMeACoffeeUrl: envStr('VITE_DONATE_BMC_URL', ''),
-  kofiUrl: envStr('VITE_DONATE_KOFI_URL', ''),
+  buyMeACoffeeUrl: envStr('VITE_DONATE_BMC_URL', 'https://buymeacoffee.com/hengloem'),
+  kofiUrl: envStr('VITE_DONATE_KOFI_URL', 'https://ko-fi.com/hengloem'),
   paypalEmail: envStr('VITE_DONATE_PAYPAL_EMAIL', 'hengloem.pnc@gmail.com'),
   khqr: {
-    imageUrl: envStr('VITE_DONATE_KHQR_IMAGE', '/donate-khqr.png'),
-    bankName: envStr('VITE_DONATE_BANK_NAME', 'ABA Bank · KHQR (Bakong)'),
-    accountName: envStr('VITE_DONATE_BANK_ACCOUNT_NAME', ''),
-    accountUsd: envStr('VITE_DONATE_BANK_ACCOUNT_USD', ''),
-    accountKhr: envStr('VITE_DONATE_BANK_ACCOUNT_KHR', ''),
-    note: envStr('VITE_DONATE_BANK_NOTE', 'Scan with ABA Mobile or any KHQR / Bakong-supported banking app.'),
+    imageUrl: envStr('VITE_DONATE_KHQR_IMAGE', '/loem-heng-khqr.webp'),
+    bankName: envStr('VITE_DONATE_BANK_NAME', 'KHQR · Bakong (USD)'),
+    accountName: envStr('VITE_DONATE_BANK_ACCOUNT_NAME', 'Loem Heng'),
+    accountUsd: envStr('VITE_DONATE_BANK_ACCOUNT_USD', '000 336 414'),
+    accountKhr: envStr('VITE_DONATE_BANK_ACCOUNT_KHR', '003 380 856'),
+    note: envStr('VITE_DONATE_BANK_NOTE', 'Scan with ABA Mobile, Bakong, or any KHQR-supported banking app (USD).'),
   },
 };

@@ -20,7 +20,7 @@ function renderExternalAction(url: string, label: string, variantClass: string, 
   `;
 }
 
-function renderAccountRow(label: string, value: string): string {
+function renderAccountRow(label: string, value: string, copyValue?: string): string {
   if (!value) return '';
   return `
     <div class="kv-row">
@@ -28,7 +28,7 @@ function renderAccountRow(label: string, value: string): string {
         <div class="item-meta">${escapeHtml(label)}</div>
         <div class="mono" style="font-size:13px;font-weight:700;word-break:break-all">${escapeHtml(value)}</div>
       </div>
-      <button type="button" class="btn btn-secondary btn-sm" data-copy-text="${escapeHtml(value)}" data-copy-label="${escapeHtml(label)}">
+      <button type="button" class="btn btn-secondary btn-sm" data-copy-text="${escapeHtml(copyValue ?? value)}" data-copy-label="${escapeHtml(label)}">
         ${icons.copy} Copy
       </button>
     </div>
@@ -180,7 +180,14 @@ function buildDonateContentHtml(): string {
           </div>
 
           <div class="donate-khqr-layout">
-            <div class="donate-qr-frame" id="donate-qr-frame">
+            <a
+              href="${escapeHtml(cfg.khqr.imageUrl)}"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="donate-qr-frame"
+              id="donate-qr-frame"
+              title="Open full-size KHQR image"
+            >
               <img
                 id="donate-khqr-img"
                 src="${escapeHtml(cfg.khqr.imageUrl)}"
@@ -191,28 +198,38 @@ function buildDonateContentHtml(): string {
               <div id="donate-qr-placeholder" class="donate-qr-placeholder hidden">
                 ${icons.qrCode}
                 <strong>KHQR Image</strong>
-                <span>Add <code>frontend/public/donate-khqr.png</code></span>
+                <span>QR image unavailable</span>
               </div>
-            </div>
+            </a>
 
             <div class="stack-sm" style="flex:1;min-width:0">
               <p class="donate-method-desc" style="margin:0">${escapeHtml(cfg.khqr.note)}</p>
-              ${
-                hasBankAccounts
-                  ? [
-                      cfg.khqr.accountName
-                        ? `<div class="kv-row"><div><div class="item-meta">Account Name</div><div style="font-size:13px;font-weight:700">${escapeHtml(cfg.khqr.accountName)}</div></div></div>`
-                        : '',
-                      renderAccountRow('Account (USD)', cfg.khqr.accountUsd),
-                      renderAccountRow('Account (KHR)', cfg.khqr.accountKhr),
-                    ].join('')
-                  : `<p class="field-hint" style="margin:0">
-                      Configure <code>VITE_DONATE_BANK_ACCOUNT_NAME</code> and <code>VITE_DONATE_BANK_ACCOUNT_USD</code>
-                      (or drop <code>donate-khqr.png</code> in <code>frontend/public/</code>) to display your QR &amp; bank details.
-                    </p>`
-              }
+              <div class="row" style="gap:8px;margin-top:4px">
+                <a href="${escapeHtml(cfg.khqr.imageUrl)}" download="loem-heng-khqr.webp" class="btn btn-secondary btn-sm">
+                  ${icons.qrCode} Save QR
+                </a>
+                <a href="${escapeHtml(cfg.khqr.imageUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">
+                  Full Size ${icons.external}
+                </a>
+              </div>
             </div>
           </div>
+
+          ${
+            hasBankAccounts
+              ? `
+            <div class="stack-sm" style="margin-top:12px">
+              ${
+                cfg.khqr.accountName
+                  ? `<div class="kv-row"><div><div class="item-meta">Account Name</div><div style="font-size:13px;font-weight:700">${escapeHtml(cfg.khqr.accountName)}</div></div></div>`
+                  : ''
+              }
+              ${renderAccountRow('ABA Account (USD)', cfg.khqr.accountUsd, cfg.khqr.accountUsd.replace(/\s+/g, ''))}
+              ${renderAccountRow('ABA Account (KHR)', cfg.khqr.accountKhr, cfg.khqr.accountKhr.replace(/\s+/g, ''))}
+            </div>
+          `
+              : ''
+          }
         </section>
       </div>
 

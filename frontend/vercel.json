@@ -14,7 +14,7 @@
       ]
     },
     {
-      "source": "/(og-image\\.png|favicon\\.svg|apple-touch-icon\\.png|icon-192\\.png|icon-512\\.png|donate-khqr\\.png)",
+      "source": "/(og-image\\.png|favicon\\.svg|apple-touch-icon\\.png|icon-192\\.png|icon-512\\.png|loem-heng-khqr\\.webp)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=86400, stale-while-revalidate=604800" }
       ]
