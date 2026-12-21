@@ -1,3 +1,4 @@
+import { syncThemeColorMeta } from '../seo';
 import { getPendingCount, state } from '../state';
 import type { TabId } from '../types';
 import { escapeHtml, sanitizeExternalUrl } from './format';
@@ -9,7 +10,7 @@ export interface NavItemDef {
   shortLabel: string;
   title: string;
   icon: string;
-  group: 'workspace' | 'system';
+  group: 'workspace' | 'system' | 'community';
 }
 
 export const NAV_ITEMS: NavItemDef[] = [
@@ -19,6 +20,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'clickup', label: 'ClickUp Setup', shortLabel: 'ClickUp', title: 'ClickUp Integration', icon: icons.clickup, group: 'system' },
   { id: 'logs', label: 'Activity Logs', shortLabel: 'Logs', title: 'Activity & Sync Logs', icon: icons.logs, group: 'system' },
   { id: 'settings', label: 'Settings', shortLabel: 'Settings', title: 'Settings', icon: icons.settings, group: 'system' },
+  { id: 'donate', label: 'Donate', shortLabel: 'Donate', title: 'Support & Donate', icon: icons.heart, group: 'community' },
 ];
 
 export interface ShellCallbacks {
@@ -45,6 +47,7 @@ function currentTheme(): 'dark' | 'light' {
 function toggleTheme() {
   const next = currentTheme() === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
+  syncThemeColorMeta(next);
   try {
     localStorage.setItem('gcb_theme', next);
   } catch {
@@ -63,8 +66,10 @@ export function closeDrawer() {
 
 export function mountShell(root: HTMLElement, callbacks: ShellCallbacks) {
   const theme = currentTheme();
+  syncThemeColorMeta(theme);
   const workspaceItems = NAV_ITEMS.filter((i) => i.group === 'workspace');
   const systemItems = NAV_ITEMS.filter((i) => i.group === 'system');
+  const communityItems = NAV_ITEMS.filter((i) => i.group === 'community');
   const mobileItems = NAV_ITEMS.slice(0, 4);
 
   root.innerHTML = `
@@ -88,6 +93,8 @@ export function mountShell(root: HTMLElement, callbacks: ShellCallbacks) {
           ${workspaceItems.map(renderNavItem).join('')}
           <div class="nav-section-label">Configuration</div>
           ${systemItems.map(renderNavItem).join('')}
+          <div class="nav-section-label">Support</div>
+          ${communityItems.map(renderNavItem).join('')}
         </nav>
 
         <div class="sidebar-footer">
@@ -183,7 +190,7 @@ export function mountShell(root: HTMLElement, callbacks: ShellCallbacks) {
 
 function renderNavItem(item: NavItemDef): string {
   return `
-    <button class="nav-item" data-nav="${item.id}">
+    <button class="nav-item${item.id === 'donate' ? ' nav-item-donate' : ''}" data-nav="${item.id}">
       ${item.icon}
       <span>${item.label}</span>
       ${item.id === 'review' ? '<span id="sidebar-review-badge" class="nav-badge hidden"></span>' : ''}

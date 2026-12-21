@@ -1412,6 +1412,241 @@ code {
 }
 
 /* ==========================================================================
+   Donate Page & Public Shell
+   ========================================================================== */
+.public-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.public-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  height: var(--topbar-h);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+
+.public-header-inner {
+  max-width: 1040px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.public-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+}
+
+.public-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 28px 20px 40px;
+}
+
+.public-footer {
+  border-top: 1px solid var(--border);
+  padding: 18px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.public-footer a {
+  color: var(--brand-text);
+  text-decoration: none;
+}
+
+.public-footer a:hover {
+  text-decoration: underline;
+}
+
+.donate-wrap {
+  max-width: 980px;
+}
+
+.donate-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 88% 12%, color-mix(in srgb, var(--brand) 22%, transparent), transparent 46%),
+    radial-gradient(circle at 10% 95%, color-mix(in srgb, var(--info) 14%, transparent), transparent 45%),
+    var(--bg-elevated);
+  border-color: var(--brand-border);
+  padding: 26px 26px 24px;
+}
+
+.donate-heart-badge {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+  margin-bottom: 10px;
+}
+
+.donate-hero-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.donate-hero-sub {
+  margin: 8px 0 0;
+  max-width: 680px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.donate-impact-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.donate-impact-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.donate-tier-amount {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--brand-text);
+  margin-bottom: 4px;
+}
+
+.donate-method-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.donate-method-desc {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.donate-method-actions {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.donate-btn-disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.donate-khqr-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.donate-qr-frame {
+  width: 152px;
+  min-width: 152px;
+  height: 152px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.donate-qr-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.donate-qr-placeholder {
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  border: 1.5px dashed #94a3b8;
+  background: #f8fafc;
+  color: #334155;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 8px;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.donate-qr-placeholder svg {
+  width: 26px;
+  height: 26px;
+  color: #6442ef;
+}
+
+.donate-qr-placeholder code {
+  font-size: 10px;
+  color: #0f172a;
+  word-break: break-all;
+}
+
+.signin-donate-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-decoration: none;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.signin-donate-link:hover {
+  color: var(--text);
+  background: var(--bg-subtle);
+}
+
+.signin-donate-link svg {
+  color: var(--danger);
+}
+
+.nav-item-donate svg {
+  color: var(--danger-text);
+}
+
+/* ==========================================================================
    Responsive Breakpoints
    ========================================================================== */
 @media (max-width: 1120px) {
@@ -1444,8 +1679,13 @@ code {
   }
 
   .grid-2,
-  .checklist {
+  .checklist,
+  .donate-impact-grid {
     grid-template-columns: 1fr;
+  }
+
+  .donate-khqr-layout {
+    flex-direction: column;
   }
 }
 

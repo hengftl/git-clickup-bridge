@@ -232,6 +232,11 @@ export async function loadTabData(tab: TabId, force = false): Promise<void> {
           isAdmin() && (force || !state.teamUsers) ? loadUsers() : Promise.resolve(),
         ]);
         break;
+      case 'donate':
+        if (force || !state.settings) {
+          await loadSettings().catch(() => undefined);
+        }
+        break;
     }
   } finally {
     state.loadingTabs.delete(tab);

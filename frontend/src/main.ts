@@ -1,18 +1,20 @@
 import './styles/app.css';
 import { API_BASE, fetchJson, setStoredApiToken, setUnauthorizedHandler } from './api';
-import { loadTabData, state } from './state';
+import { updateDocumentSeo } from './seo';
+import { getPendingCount, loadTabData, state } from './state';
 import type { AuthConfig, AuthUser, TabId } from './types';
 import { isShellMounted, mountShell, resetShellMount, updateShellChrome } from './ui/shell';
 import { showToast } from './ui/toast';
 import { renderClickUpView } from './views/clickup';
 import { renderDashboardView, type ViewContext } from './views/dashboard';
+import { renderDonateView, renderPublicDonatePage } from './views/donate';
 import { renderLogsView } from './views/logs';
 import { renderRepositoriesView } from './views/repositories';
 import { renderReviewView } from './views/review';
 import { renderSettingsView } from './views/settings';
 import { renderSignIn } from './views/signin';
 
-const VALID_TABS: TabId[] = ['dashboard', 'repositories', 'review', 'clickup', 'logs', 'settings'];
+const VALID_TABS: TabId[] = ['dashboard', 'repositories', 'review', 'clickup', 'logs', 'settings', 'donate'];
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   github_not_configured: "GitHub sign-in isn't configured on the server yet.",
@@ -36,14 +38,16 @@ function consumeUrlParam(key: string): string {
   return val;
 }
 
-function readTabFromHash(): TabId | null {
+function readTabFromLocation(): TabId | null {
+  const normalizedPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  if (normalizedPath === '/donate') return 'donate';
   const raw = window.location.hash.replace(/^#\/?/, '') as TabId;
   return VALID_TABS.includes(raw) ? raw : null;
 }
 
 function parseInitialParams() {
-  const hashTab = readTabFromHash();
-  if (hashTab) state.currentTab = hashTab;
+  const initialTab = readTabFromLocation();
+  if (initialTab) state.currentTab = initialTab;
 
   const errorCode = consumeUrlParam('auth_error');
   if (errorCode) {
@@ -83,13 +87,38 @@ const viewContext: ViewContext = {
   reinit: () => init(),
 };
 
+function openPublicDonate() {
+  state.currentTab = 'donate';
+  if (window.location.pathname.replace(/\/+$/, '').toLowerCase() !== '/donate') {
+    window.history.pushState(null, '', '/donate');
+  }
+  renderActiveView();
+}
+
+function closePublicDonate() {
+  state.currentTab = 'dashboard';
+  if (window.location.pathname !== '/' || window.location.hash) {
+    window.history.pushState(null, '', '/');
+  }
+  renderActiveView();
+}
+
 function renderActiveView() {
   const app = document.getElementById('app');
   if (!app) return;
 
   if (!state.me && state.authRequired) {
     resetShellMount();
-    renderSignIn(app, () => init());
+    if (state.currentTab === 'donate') {
+      updateDocumentSeo('donate');
+      renderPublicDonatePage(app, {
+        isAuthenticated: false,
+        onBack: () => closePublicDonate(),
+      });
+      return;
+    }
+    updateDocumentSeo('signin');
+    renderSignIn(app, () => init(), () => openPublicDonate());
     return;
   }
 
@@ -110,6 +139,10 @@ function renderActiveView() {
         setStoredApiToken('');
         state.me = null;
         state.authRequired = true;
+        state.currentTab = 'dashboard';
+        if (window.location.pathname !== '/' || window.location.hash) {
+          window.history.replaceState(null, '', '/');
+        }
         resetShellMount();
         renderActiveView();
       },
@@ -122,6 +155,7 @@ function renderActiveView() {
   }
 
   updateShellChrome();
+  updateDocumentSeo(state.currentTab, getPendingCount());
 
   const viewRoot = document.getElementById('view-root');
   if (!viewRoot) return;
@@ -145,14 +179,26 @@ function renderActiveView() {
     case 'settings':
       renderSettingsView(viewRoot, viewContext);
       break;
+    case 'donate':
+      renderDonateView(viewRoot);
+      break;
   }
 }
 
-async function navigateTo(tab: TabId, pushHash = true) {
+async function navigateTo(tab: TabId, updateUrl = true) {
   if (!VALID_TABS.includes(tab)) return;
   state.currentTab = tab;
-  if (pushHash && window.location.hash !== `#${tab}`) {
-    window.history.replaceState(null, '', `#${tab}`);
+  if (updateUrl) {
+    if (tab === 'donate') {
+      if (window.location.pathname.replace(/\/+$/, '').toLowerCase() !== '/donate' || window.location.hash) {
+        window.history.pushState(null, '', '/donate');
+      }
+    } else {
+      const target = `/#${tab}`;
+      if (window.location.pathname !== '/' || window.location.hash !== `#${tab}`) {
+        window.history.replaceState(null, '', target);
+      }
+    }
   }
   renderActiveView();
   try {
@@ -163,12 +209,22 @@ async function navigateTo(tab: TabId, pushHash = true) {
   renderActiveView();
 }
 
-window.addEventListener('hashchange', () => {
-  const tab = readTabFromHash();
+function syncFromLocation() {
+  const tab = readTabFromLocation();
+  if (!state.me && state.authRequired) {
+    state.currentTab = tab === 'donate' ? 'donate' : 'dashboard';
+    renderActiveView();
+    return;
+  }
   if (tab && tab !== state.currentTab && state.me) {
     navigateTo(tab, false);
+  } else if (!tab && state.me && state.currentTab === 'donate') {
+    navigateTo('dashboard', false);
   }
-});
+}
+
+window.addEventListener('hashchange', syncFromLocation);
+window.addEventListener('popstate', syncFromLocation);
 
 // Quick keyboard shortcuts: 1-6 switch tabs when not typing in an input
 window.addEventListener('keydown', (e) => {

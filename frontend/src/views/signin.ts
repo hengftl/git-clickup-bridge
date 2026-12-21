@@ -3,7 +3,11 @@ import { state } from '../state';
 import { escapeHtml } from '../ui/format';
 import { icons } from '../ui/icons';
 
-export function renderSignIn(root: HTMLElement, onTokenUnlock: () => Promise<void>) {
+export function renderSignIn(
+  root: HTMLElement,
+  onTokenUnlock: () => Promise<void>,
+  onOpenDonate?: () => void,
+) {
   const githubEnabled = state.authConfig?.githubLoginEnabled;
 
   root.innerHTML = `
@@ -58,6 +62,12 @@ export function renderSignIn(root: HTMLElement, onTokenUnlock: () => Promise<voi
             <button type="submit" class="btn btn-primary">Unlock</button>
           </form>
         </details>
+
+        <div style="border-top:1px solid var(--border);padding-top:12px">
+          <a href="/donate" id="link-signin-donate" class="signin-donate-link">
+            ${icons.heart} Support this open-source project · Donate
+          </a>
+        </div>
       </div>
     </div>
   `;
@@ -67,5 +77,11 @@ export function renderSignIn(root: HTMLElement, onTokenUnlock: () => Promise<voi
     const input = root.querySelector<HTMLInputElement>('#banner-api-token');
     setStoredApiToken(input?.value.trim() || '');
     await onTokenUnlock();
+  });
+
+  root.querySelector<HTMLAnchorElement>('#link-signin-donate')?.addEventListener('click', (e) => {
+    if (!onOpenDonate) return;
+    e.preventDefault();
+    onOpenDonate();
   });
 }

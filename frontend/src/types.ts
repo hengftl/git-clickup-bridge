@@ -1,4 +1,4 @@
-export type TabId = 'dashboard' | 'repositories' | 'review' | 'clickup' | 'logs' | 'settings';
+export type TabId = 'dashboard' | 'repositories' | 'review' | 'clickup' | 'logs' | 'settings' | 'donate';
 
 export type UserRole = 'ADMIN' | 'DEVELOPER' | 'VIEWER';
 

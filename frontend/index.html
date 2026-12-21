@@ -3,9 +3,83 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Git-ClickUp Bridge — Turn GitHub commits and pull requests into structured ClickUp tasks." />
-    <title>Git-ClickUp Bridge</title>
+    <title>Git-ClickUp Bridge — AI GitHub to ClickUp Task Automation</title>
+    <meta
+      name="description"
+      content="Turn GitHub commits, pull requests, and code diffs into structured ClickUp tasks automatically with AI analysis, secret redaction, and a Task Review Center."
+    />
+    <meta
+      name="keywords"
+      content="Git-ClickUp Bridge, GCB, GitHub to ClickUp, ClickUp automation, GitHub webhooks, AI task management, commit to ClickUp, pull request sync, developer productivity, open source"
+    />
+    <meta name="author" content="Git-ClickUp Bridge" />
+    <meta name="application-name" content="Git-ClickUp Bridge" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0b0f19" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f6f8fc" media="(prefers-color-scheme: light)" />
+
+    <!-- Icons & Web App Manifest -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    <!-- Open Graph / Social Sharing -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Git-ClickUp Bridge" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="Git-ClickUp Bridge — AI GitHub to ClickUp Task Automation" />
+    <meta
+      property="og:description"
+      content="Automatically turn GitHub commits, pull requests, and code diffs into structured ClickUp tasks with AI analysis, zero-leak secret redaction, and a Task Review Center."
+    />
+    <meta property="og:image" content="%SITE_OG_IMAGE%" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Git-ClickUp Bridge — Turn GitHub commits, pull requests & diffs into structured ClickUp tasks." />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Git-ClickUp Bridge — AI GitHub to ClickUp Task Automation" />
+    <meta
+      name="twitter:description"
+      content="Automatically turn GitHub commits, pull requests, and code diffs into structured ClickUp tasks with AI analysis, secret redaction, and a Task Review Center."
+    />
+    <meta name="twitter:image" content="%SITE_OG_IMAGE%" />
+    <meta name="twitter:image:alt" content="Git-ClickUp Bridge — Turn GitHub commits, pull requests & diffs into structured ClickUp tasks." />
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Git-ClickUp Bridge",
+        "alternateName": "GCB",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web, Linux, macOS, Windows, Docker",
+        "description": "Free, open-source, AI-powered automation platform that automatically turns GitHub commits, pull requests, and code diffs into structured ClickUp tasks with secret redaction and a Task Review Center.",
+        "isAccessibleForFree": true,
+        "license": "https://opensource.org/licenses/MIT",
+        "codeRepository": "https://github.com/hengftl/git-clickup-bridge",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "featureList": [
+          "AI-powered commit, pull request, and diff analysis",
+          "Intelligent decision engine to create, update, comment, or ignore changes",
+          "Zero-leak secret redaction before AI processing",
+          "Human-in-the-loop Task Review Center and Automatic sync mode",
+          "Direct ClickUp task linking via CU-task ID references",
+          "Multi-account GitHub OAuth sign-in and webhook management"
+        ]
+      }
+    </script>
+
     <script>
       (function () {
         try {
@@ -25,6 +99,20 @@
   </head>
   <body>
     <div id="app"></div>
+    <noscript>
+      <main style="max-width:720px;margin:48px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;line-height:1.6">
+        <h1>Git-ClickUp Bridge (GCB)</h1>
+        <p><strong>Code more. Manage less.</strong></p>
+        <p>
+          Git-ClickUp Bridge is a free, open-source, AI-powered automation platform that turns GitHub commits,
+          pull requests, and code diffs into structured ClickUp tasks—complete with zero-leak secret redaction,
+          direct <code>CU-&lt;taskId&gt;</code> commit linking, and a Task Review Center.
+        </p>
+        <p>Please enable JavaScript to use the Git-ClickUp Bridge dashboard, or view the source code on
+          <a href="https://github.com/hengftl/git-clickup-bridge">GitHub</a>.
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
