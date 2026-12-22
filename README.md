@@ -227,7 +227,7 @@ GCB is designed to be self-hosted at **$0 cost**. Because webhooks are processed
 2. **Backend:** Deploy `backend/` to [Render](https://render.com) (Free Web Service):
    - **Build:** `npm install --include=dev && npx prisma generate && npm run build`
    - **Start:** `npx prisma migrate deploy && node dist/main`
-   - Add a free 10-minute `GET` ping to `https://<your-backend>.onrender.com/api/docs` via [cron-job.org](https://cron-job.org) so Render stays awake and GitHub webhooks never time out.
+   - Add a free 10-minute `GET` ping to `https://<your-backend>.onrender.com/api/health/live` via [cron-job.org](https://cron-job.org) so Render stays awake and GitHub webhooks never time out.
 3. **Frontend:** Deploy `frontend/` to [Vercel](https://vercel.com) with a `frontend/vercel.json` rewrite proxying `/api/:path*` to your Render URL.
 4. **AI (Free):** Use a free [Google Gemini API key](https://aistudio.google.com/app/apikey), or leave AI keys empty to run the built-in offline heuristic engine at $0.
 
