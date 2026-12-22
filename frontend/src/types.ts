@@ -71,6 +71,7 @@ export interface Repository {
   fullName: string;
   isActive: boolean;
   hasWebhookSecret?: boolean;
+  lastWebhookAt?: string | null;
   createdAt: string;
   addedById?: string | null;
   addedBy?: { id: string; githubLogin: string | null; name: string | null; avatarUrl: string | null } | null;
@@ -181,6 +182,7 @@ export interface SystemSettings {
   github?: {
     diffFetchConfigured: boolean;
     globalWebhookSecretConfigured?: boolean;
+    webhookUrl?: string;
   };
   security?: {
     apiAuthEnabled: boolean;

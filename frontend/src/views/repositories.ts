@@ -6,15 +6,22 @@ import {
   isSignedInUser,
   loadLinkedAccounts,
   loadRepositories,
+  loadSettings,
   state,
 } from '../state';
 import type { GitHubRepo, Repository } from '../types';
-import { escapeHtml, sanitizeExternalUrl } from '../ui/format';
+import { escapeHtml, exactTime, sanitizeExternalUrl } from '../ui/format';
 import { icons } from '../ui/icons';
 import { confirmDialog, openModal } from '../ui/modal';
 import { renderSkeleton } from '../ui/shell';
 import { showToast } from '../ui/toast';
 import type { ViewContext } from './dashboard';
+import {
+  generateWebhookSecret,
+  lastWebhookLabel,
+  openGitHubWebhookModal,
+  openNeedsAdminModal,
+} from './webhook-setup';
 
 async function fetchImportRepos(ctx: ViewContext) {
   if (!state.importAccountId) return;
@@ -32,11 +39,32 @@ async function fetchImportRepos(ctx: ViewContext) {
   }
 }
 
-function openAddRepoModal(ctx: ViewContext) {
+/** Open the "Add from GitHub" panel on the Repositories tab. */
+export async function openImportPanel(ctx: ViewContext) {
+  state.showImport = true;
+  await loadLinkedAccounts();
+  const withAccess = state.linkedAccounts.filter((a) => a.hasRepoAccess);
+  if (!withAccess.some((a) => a.id === state.importAccountId)) {
+    state.importAccountId = withAccess[0]?.id || '';
+  }
+  ctx.rerender();
+  if (state.importAccountId && !state.importRepos) {
+    await fetchImportRepos(ctx);
+  }
+}
+
+async function openAddRepoModal(ctx: ViewContext) {
+  // The webhook URL, and whether a server-wide secret exists, come from settings
+  if (!state.settings) await loadSettings().catch(() => undefined);
+  const secretOptional = Boolean(state.settings?.github?.globalWebhookSecretConfigured);
+
   openModal({
     title: 'Register Repository Manually',
     submitLabel: 'Add Repository',
     bodyHtml: `
+      <p class="card-sub" style="margin:0 0 12px">
+        Only needed when nobody can use <strong>Add from GitHub</strong>, which creates the webhook for you.
+      </p>
       <div class="field">
         <label class="field-label" for="add-repo-name">GitHub Repository (owner/repo)</label>
         <input id="add-repo-name" name="fullName" class="input mono" placeholder="acme/payment-service" required />
@@ -47,10 +75,26 @@ function openAddRepoModal(ctx: ViewContext) {
         <span class="field-hint">Find List IDs anytime in ClickUp Setup → Browse Workspaces.</span>
       </div>
       <div class="field">
-        <label class="field-label" for="add-repo-secret">Webhook Secret (optional)</label>
-        <input id="add-repo-secret" name="webhookSecret" type="password" class="input" placeholder="Matches secret set in GitHub webhook" />
+        <label class="field-label" for="add-repo-secret">Webhook Secret</label>
+        <div class="row" style="flex-wrap:nowrap">
+          <input id="add-repo-secret" name="webhookSecret" type="password" class="input mono" autocomplete="off" maxlength="256" placeholder="Same secret as the GitHub webhook" ${secretOptional ? '' : 'required'} />
+          <button type="button" id="btn-generate-secret" class="btn btn-secondary btn-sm">Generate secret</button>
+        </div>
+        <span class="field-hint">${
+          secretOptional
+            ? 'Use a different secret for each repository. If blank, the server-wide secret is used.'
+            : 'GCB uses it to check that events really come from GitHub.'
+        } The next step shows what to enter on GitHub.</span>
       </div>
     `,
+    onMount: (modal) => {
+      modal.querySelector('#btn-generate-secret')?.addEventListener('click', () => {
+        const input = modal.querySelector<HTMLInputElement>('#add-repo-secret');
+        if (!input) return;
+        input.type = 'text';
+        input.value = generateWebhookSecret();
+      });
+    },
     onSubmit: async (fd) => {
       const fullName = String(fd.get('fullName') || '').trim();
       const targetListId = String(fd.get('targetListId') || '').trim();
@@ -69,6 +113,8 @@ function openAddRepoModal(ctx: ViewContext) {
         state.reviewRepos = null;
         showToast(`Registered ${fullName}.`, 'success');
         ctx.rerender();
+        openGitHubWebhookModal(fullName, webhookSecret);
+        return false; // The next step replaced this modal; don't close it
       } catch (err: any) {
         showToast(`Failed to register repository: ${err.message}`, 'error');
         return false;
@@ -211,7 +257,7 @@ function renderImportPanel(): string {
         ? `<span class="badge badge-success">${icons.check} Added</span>`
         : r.canConnect
           ? `<button type="button" data-connect-repo="${escapeHtml(r.fullName)}" class="btn btn-primary btn-sm">Add</button>`
-          : `<span class="item-meta" title="Only repository admins can create webhooks">Needs admin</span>`;
+          : `<button type="button" data-needs-admin="${escapeHtml(r.fullName)}" class="btn btn-secondary btn-sm" title="Only repository admins can create webhooks">Needs admin: how to add</button>`;
 
       return `
         <div data-import-row="${escapeHtml(r.fullName.toLowerCase())}" class="list-item">
@@ -356,6 +402,8 @@ export function renderRepositoriesView(host: HTMLElement, ctx: ViewContext) {
                     </div>
                   </div>
 
+                  <p class="item-meta" style="margin:12px 0 0" title="${escapeHtml(exactTime(r.lastWebhookAt))}">${escapeHtml(lastWebhookLabel(r))}</p>
+
                   ${
                     !r.config?.targetListId
                       ? `
@@ -436,17 +484,10 @@ export function renderRepositoriesView(host: HTMLElement, ctx: ViewContext) {
   host.querySelector('#btn-add-repo-empty')?.addEventListener('click', () => openAddRepoModal(ctx));
 
   // GitHub import
-  host.querySelector('#btn-import-open')?.addEventListener('click', async () => {
-    state.showImport = true;
-    await loadLinkedAccounts();
-    const withAccess = state.linkedAccounts.filter((a) => a.hasRepoAccess);
-    if (!withAccess.some((a) => a.id === state.importAccountId)) {
-      state.importAccountId = withAccess[0]?.id || '';
-    }
-    ctx.rerender();
-    if (state.importAccountId && !state.importRepos) {
-      await fetchImportRepos(ctx);
-    }
+  host.querySelector('#btn-import-open')?.addEventListener('click', () => openImportPanel(ctx));
+
+  host.querySelectorAll<HTMLElement>('[data-needs-admin]').forEach((btn) => {
+    btn.addEventListener('click', () => openNeedsAdminModal(btn.dataset.needsAdmin || ''));
   });
 
   host.querySelector('#btn-import-close')?.addEventListener('click', () => {

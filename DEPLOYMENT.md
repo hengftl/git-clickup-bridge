@@ -100,12 +100,27 @@ The frontend calls `/api` by default. Add a `frontend/vercel.json` file to proxy
 2. Set **Root Directory** to `frontend`.
 3. Click **Deploy**.
 
-### Step 5: Connect GitHub Webhook
-1. Open your GitHub repository &rarr; **Settings** &rarr; **Webhooks** &rarr; **Add webhook**.
-2. **Payload URL:** `https://<your-backend>.onrender.com/api/webhooks/github`
-3. **Content type:** `application/json`
-4. **Secret:** Same value as `GITHUB_WEBHOOK_SECRET`.
-5. **Events:** Select **Pushes** and **Pull requests**.
+### Step 5: Connect Repositories
+Set up GitHub sign-in (Step 6) first, then:
+
+1. Sign in to the dashboard with GitHub.
+2. Under **Settings** &rarr; **My GitHub Accounts**, click **Grant repo access**.
+3. Under **Repositories** &rarr; **Add from GitHub**, click **Add** next to the repository. GCB creates the webhook with the right URL, events and a unique secret.
+4. Push a commit. The repository's card shows **Last webhook received**.
+
+If the repository shows **Needs admin**, click it for a message to send to one of its GitHub admins.
+
+#### Adding the webhook by hand
+Use this only when nobody with GitHub admin access to the repository can use **Add from GitHub**.
+
+1. A GCB admin opens **Repositories** &rarr; **Register Manually**, enters `owner/repo` exactly as on GitHub, and clicks **Generate secret**. Register first: GitHub sends a test event as soon as the webhook exists.
+2. GCB then shows the values to enter. A GitHub admin of the repository adds them under **Settings** &rarr; **Webhooks** &rarr; **Add webhook**:
+   - **Payload URL:** `https://<your-backend>/api/webhooks/github`
+   - **Content type:** `application/json`
+   - **Secret:** the generated secret
+   - **Events:** **Pushes** and **Pull requests**
+
+If a delivery fails, open the webhook's **Recent Deliveries** on GitHub. `401` means the secret doesn't match; a timeout usually means Render was asleep, so click **Redeliver**.
 
 ### Step 6: Let Your Team Sign In with GitHub
 Anyone with a GitHub account can sign in to the dashboard. Their first sign-in registers them.

@@ -1,10 +1,11 @@
 import { fetchJson } from '../api';
-import { isAdmin, loadDashboard, loadSuggestions, state } from '../state';
+import { canReview, isAdmin, isSignedInUser, loadDashboard, loadSuggestions, state } from '../state';
 import type { TabId } from '../types';
-import { copyToClipboard, escapeHtml, exactTime, relativeTime, sanitizeExternalUrl } from '../ui/format';
+import { escapeHtml, exactTime, relativeTime, sanitizeExternalUrl } from '../ui/format';
 import { icons } from '../ui/icons';
 import { renderSkeleton } from '../ui/shell';
 import { showToast } from '../ui/toast';
+import { openImportPanel } from './repositories';
 
 export interface ViewContext {
   navigate: (tab: TabId) => void;
@@ -31,7 +32,6 @@ export function renderDashboardView(host: HTMLElement, ctx: ViewContext) {
   const hasRepos = o.totalRepositories > 0;
   const hasActivity = o.totalCommits > 0 || o.totalTasksCreated > 0;
   const showChecklist = !clickupReady || !hasRepos;
-  const webhookUrl = `${window.location.origin}/api/webhooks/github`;
 
   host.innerHTML = `
     <div class="stack">
@@ -83,24 +83,26 @@ export function renderDashboardView(host: HTMLElement, ctx: ViewContext) {
         ${kpiCard('Failed Syncs', o.failedSyncs, icons.alert, 'tone-danger', 'logs')}
       </section>
 
-      <!-- Webhook Endpoint Banner -->
+      <!-- Connect a repository -->
       <section class="card banner-brand">
         <div class="row-between">
           <div style="min-width:0;flex:1">
-            <div class="badge badge-brand" style="margin-bottom:6px">${icons.zap} Webhook Endpoint</div>
-            <h2 style="margin:0;font-size:15px;font-weight:700">Ready for GitHub push & pull request events</h2>
-            <div class="row" style="margin-top:8px">
-              <code class="mono" style="word-break:break-all">POST ${escapeHtml(webhookUrl)}</code>
-              <button type="button" id="btn-copy-webhook" class="btn btn-secondary btn-sm">
-                ${icons.copy} Copy URL
-              </button>
-            </div>
+            <div class="badge badge-brand" style="margin-bottom:6px">${icons.zap} GitHub Webhooks</div>
+            <h2 style="margin:0;font-size:15px;font-weight:700">Connect a repository</h2>
+            <p class="card-sub" style="margin:6px 0 0">Add from GitHub creates the webhook for you, with the right URL, events and secret.</p>
           </div>
-          ${
-            isAdmin()
-              ? `<button type="button" id="btn-quick-test" class="btn btn-primary">${icons.zap} Send Test Webhook</button>`
-              : ''
-          }
+          <div class="row">
+            ${
+              isSignedInUser() && canReview()
+                ? `<button type="button" id="btn-dashboard-import" class="btn btn-github">${icons.github} Add from GitHub</button>`
+                : `<button type="button" data-go="repositories" class="btn btn-secondary">${icons.repo} Open Repositories</button>`
+            }
+            ${
+              isAdmin()
+                ? `<button type="button" id="btn-quick-test" class="btn btn-secondary" title="Simulates a push inside GCB. It doesn't check the webhook on GitHub, and may create a ClickUp task.">${icons.zap} Send Test Webhook</button>`
+                : ''
+            }
+          </div>
         </div>
       </section>
 
@@ -193,9 +195,9 @@ export function renderDashboardView(host: HTMLElement, ctx: ViewContext) {
     });
   });
 
-  host.querySelector('#btn-copy-webhook')?.addEventListener('click', async () => {
-    const ok = await copyToClipboard(webhookUrl);
-    showToast(ok ? 'Webhook URL copied to clipboard.' : 'Could not copy URL.', ok ? 'success' : 'error');
+  host.querySelector('#btn-dashboard-import')?.addEventListener('click', () => {
+    ctx.navigate('repositories');
+    void openImportPanel(ctx);
   });
 
   host.querySelector<HTMLButtonElement>('#btn-quick-test')?.addEventListener('click', async (e) => {

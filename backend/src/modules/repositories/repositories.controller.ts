@@ -18,6 +18,7 @@ import { GitHubAccountsService } from '../auth/github-accounts.service';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { PrismaService } from '../../database/prisma.service';
 import { encryptSecret } from '../../common/security/crypto.util';
+import { TEST_DELIVERY_PREFIX } from '../webhooks/webhook.constants';
 import { CreateRepositoryDto, UpdateRepositoryConfigDto } from './dto/repository.dto';
 
 const REPO_OWNERSHIP_INCLUDE = {
@@ -67,7 +68,26 @@ export class RepositoriesController {
       },
       orderBy: { createdAt: 'desc' },
     });
-    return repos.map(sanitizeRepository);
+    const lastWebhooks = await this.lastWebhookTimes(repos.map((r) => r.id));
+    return repos.map((r) => ({ ...sanitizeRepository(r), lastWebhookAt: lastWebhooks.get(r.id) ?? null }));
+  }
+
+  /** When GitHub last delivered to each repository. Dashboard test events don't count. */
+  private async lastWebhookTimes(repositoryIds: string[]): Promise<Map<string, Date>> {
+    if (repositoryIds.length === 0) return new Map();
+    const rows = await this.prisma.webhookEvent.groupBy({
+      by: ['repositoryId'],
+      where: {
+        repositoryId: { in: repositoryIds },
+        NOT: { deliveryId: { startsWith: TEST_DELIVERY_PREFIX } },
+      },
+      _max: { createdAt: true },
+    });
+    const times = new Map<string, Date>();
+    for (const row of rows) {
+      if (row.repositoryId && row._max.createdAt) times.set(row.repositoryId, row._max.createdAt);
+    }
+    return times;
   }
 
   @ApiOperation({ summary: 'Get repository details by ID' })

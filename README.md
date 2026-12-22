@@ -154,15 +154,25 @@ ngrok http 3000
 ```
 Copy your forwarding HTTPS URL (e.g., `https://abc123.ngrok-free.app`).
 
-### Set up the Webhook on GitHub
-1. Go to your GitHub repository &rarr; **Settings** &rarr; **Webhooks** &rarr; **Add webhook**.
-2. **Payload URL**: `https://<YOUR-DOMAIN>/api/webhooks/github` (or `http://localhost:3000/api/webhooks/github` if deployed).
-3. **Content type**: `application/json`.
-4. **Secret**: Enter a secret passphrase (must match the secret configured in GCB for this repo, or leave blank during initial local dev).
-5. **Which events would you like to trigger this webhook?**:
-   - Check **Pushes**
-   - Check **Pull requests**
-6. Click **Add webhook**.
+### Add a Repository (recommended)
+1. Sign in to the dashboard with GitHub.
+2. Under **Settings** &rarr; **My GitHub Accounts**, click **Grant repo access**.
+3. Under **Repositories** &rarr; **Add from GitHub**, click **Add** next to the repository. GCB creates the webhook with the right URL, events and a unique secret.
+4. Push a commit. The repository's card shows **Last webhook received**.
+
+If the repository shows **Needs admin**, click it for a message to send to one of its GitHub admins.
+
+### Add the Webhook by Hand
+Use this only when nobody with GitHub admin access to the repository can use **Add from GitHub**.
+
+1. A GCB admin opens **Repositories** &rarr; **Register Manually**, enters `owner/repo` exactly as on GitHub, and clicks **Generate secret**. Register first: GitHub sends a test event as soon as the webhook exists.
+2. GCB then shows the values to enter. A GitHub admin of the repository adds them under **Settings** &rarr; **Webhooks** &rarr; **Add webhook**:
+   - **Payload URL:** `https://<your-backend>/api/webhooks/github`
+   - **Content type:** `application/json`
+   - **Secret:** the generated secret
+   - **Events:** **Pushes** and **Pull requests**
+
+For local development without a secret, the server accepts unsigned events unless `NODE_ENV=production`.
 
 ---
 

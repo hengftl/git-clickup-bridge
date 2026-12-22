@@ -17,6 +17,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { verifyGithubSignature, decryptSecret } from '../../common/security/crypto.util';
 import { Public } from '../../common/security/public.decorator';
 import { WebhooksService } from './webhooks.service';
+import { TEST_DELIVERY_PREFIX } from './webhook.constants';
 import { GitHubCatchUpService } from './github-catchup.service';
 import { TriggerTestWebhookDto } from './dto/webhook.dto';
 import { Request } from 'express';
@@ -134,7 +135,7 @@ export class WebhooksController {
       );
     }
 
-    const deliveryId = `test_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const deliveryId = `${TEST_DELIVERY_PREFIX}${Date.now()}_${Math.floor(Math.random() * 10000)}`;
     const randomSha =
       'c0ffee' + Math.floor(Math.random() * 900000000 + 100000000).toString(16).padStart(8, '0');
 
