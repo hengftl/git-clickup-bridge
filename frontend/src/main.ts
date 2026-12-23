@@ -1,5 +1,5 @@
 import './styles/app.css';
-import { API_BASE, fetchJson, setStoredApiToken, setUnauthorizedHandler } from './api';
+import { API_BASE, HttpError, fetchJson, setStoredApiToken, setUnauthorizedHandler } from './api';
 import { updateDocumentSeo } from './seo';
 import { getPendingCount, loadTabData, state } from './state';
 import type { AuthConfig, AuthUser, TabId } from './types';
@@ -12,7 +12,7 @@ import { renderLogsView } from './views/logs';
 import { renderRepositoriesView } from './views/repositories';
 import { renderReviewView } from './views/review';
 import { renderSettingsView } from './views/settings';
-import { renderSignIn } from './views/signin';
+import { renderConnecting, renderSignIn } from './views/signin';
 
 const VALID_TABS: TabId[] = ['dashboard', 'repositories', 'review', 'clickup', 'logs', 'settings', 'donate'];
 
@@ -107,6 +107,13 @@ function renderActiveView() {
   const app = document.getElementById('app');
   if (!app) return;
 
+  if (!state.me && state.authStatus === 'loading') {
+    resetShellMount();
+    updateDocumentSeo(state.currentTab === 'donate' ? 'donate' : 'signin');
+    renderConnecting(app);
+    return;
+  }
+
   if (!state.me && state.authRequired) {
     resetShellMount();
     if (state.currentTab === 'donate') {
@@ -118,7 +125,11 @@ function renderActiveView() {
       return;
     }
     updateDocumentSeo('signin');
-    renderSignIn(app, () => init(), () => openPublicDonate());
+    renderSignIn(app, {
+      onTokenUnlock: unlockWithToken,
+      onRetry: () => void init(),
+      onOpenDonate: openPublicDonate,
+    });
     return;
   }
 
@@ -239,19 +250,43 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-async function init() {
+function isUnauthorized(err: unknown): boolean {
+  return err instanceof HttpError && err.status === 401;
+}
+
+async function unlockWithToken(token: string): Promise<string | null> {
+  setStoredApiToken(token);
   try {
-    const [cfg, user] = await Promise.all([
-      fetchJson<AuthConfig>('/auth/config').catch(() => null),
-      fetchJson<AuthUser>('/auth/me').catch(() => null),
-    ]);
-    state.authConfig = cfg;
-    state.me = user;
-    state.authRequired = !user;
-  } catch {
-    state.me = null;
-    state.authRequired = true;
+    await fetchJson<AuthUser>('/auth/me');
+  } catch (err) {
+    setStoredApiToken('');
+    return isUnauthorized(err)
+      ? 'Invalid token. Check it and try again.'
+      : "Can't reach the server. Please try again.";
   }
+  await init();
+  return null;
+}
+
+async function init() {
+  if (!state.me) {
+    state.authStatus = 'loading';
+    renderActiveView();
+  }
+
+  const [cfg, me] = await Promise.allSettled([
+    fetchJson<AuthConfig>('/auth/config'),
+    fetchJson<AuthUser>('/auth/me'),
+  ]);
+  state.authConfig = cfg.status === 'fulfilled' ? cfg.value : null;
+  state.me = me.status === 'fulfilled' ? me.value : null;
+  state.authRequired = !state.me;
+
+  // Only a 401 means "signed out". Any other failure says nothing about the user or the config.
+  const signedOut = me.status === 'rejected' && isUnauthorized(me.reason);
+  state.authStatus = state.me || (signedOut && state.authConfig) ? 'ready' : 'unreachable';
+  // The server just refused the saved token, so don't keep sending it
+  if (signedOut) setStoredApiToken('');
 
   renderActiveView();
   if (!state.me) return;

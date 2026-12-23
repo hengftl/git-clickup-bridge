@@ -30,6 +30,8 @@ export interface AppState {
   currentTab: TabId;
   authRequired: boolean;
   authConfig: AuthConfig | null;
+  /** Whether the server has told us who is signed in: still asking, answered, or no answer. */
+  authStatus: 'loading' | 'ready' | 'unreachable';
   me: AuthUser | null;
   noticeMessage: string;
   authErrorMessage: string;
@@ -77,6 +79,7 @@ export const state: AppState = {
   currentTab: 'dashboard',
   authRequired: false,
   authConfig: null,
+  authStatus: 'loading',
   me: null,
   noticeMessage: '',
   authErrorMessage: '',

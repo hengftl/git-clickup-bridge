@@ -133,7 +133,7 @@ Anyone with a GitHub account can sign in to the dashboard. Their first sign-in r
    - `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` from the OAuth App
    - `APP_URL` = `https://<your-app>.vercel.app`
    - `ADMIN_GITHUB_LOGINS` = your GitHub username (comma-separate several admins)
-4. Redeploy, open the dashboard, and click **Sign in with GitHub**.
+4. Redeploy, open the dashboard, and click **Continue with GitHub**.
 
 | Role | Can do |
 | --- | --- |

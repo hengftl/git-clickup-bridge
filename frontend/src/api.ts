@@ -31,6 +31,17 @@ export function linkAccountUrl(login?: string): string {
   return `${API_BASE}/auth/github?intent=link${login ? `&login=${encodeURIComponent(login)}` : ''}`;
 }
 
+/** The server answered with an error status (a network failure throws a plain TypeError). */
+export class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'HttpError';
+  }
+}
+
 export async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   const token = getStoredApiToken();
   const headers: Record<string, string> = {
@@ -48,7 +59,7 @@ export async function fetchJson<T>(url: string, options?: RequestInit): Promise<
 
   if (res.status === 401) {
     onUnauthorizedCallback?.();
-    throw new Error('Please sign in again.');
+    throw new HttpError('Please sign in again.', 401);
   }
 
   if (!res.ok) {
@@ -61,7 +72,7 @@ export async function fetchJson<T>(url: string, options?: RequestInit): Promise<
     } catch {
       // Keep raw response text
     }
-    throw new Error(message || `Request failed (HTTP ${res.status})`);
+    throw new HttpError(message || `Request failed (HTTP ${res.status})`, res.status);
   }
 
   if (res.status === 204) return undefined as T;
