@@ -99,7 +99,7 @@ describe('Intelligent Decision Engine', () => {
     targetListId: 'list-1',
   };
 
-  it('should auto-approve when confidence is high and mode is AUTOMATIC', () => {
+  it('should auto-approve when mode is AUTOMATIC', () => {
     const res = engine.evaluate(baseAiOutput, autoConfig, 'main');
     expect(res.action).toBe(ActionDecision.CREATE_TASK);
     expect(res.status).toBe(SuggestionStatus.APPROVED);
@@ -111,11 +111,12 @@ describe('Intelligent Decision Engine', () => {
     expect(res.decisionReason).toMatch(/No target ClickUp list/);
   });
 
-  it('should send ADD_ACTIVITY / UPDATE_TASK without a target task to review', () => {
+  it('should auto-approve ADD_ACTIVITY / UPDATE_TASK without a target task as a new task', () => {
     for (const recommendedAction of ['ADD_ACTIVITY', 'UPDATE_TASK'] as const) {
       const res = engine.evaluate({ ...baseAiOutput, recommendedAction }, autoConfig, 'main');
-      expect(res.status).toBe(SuggestionStatus.PENDING_REVIEW);
-      expect(res.decisionReason).toMatch(/no matching existing ClickUp task/);
+      expect(res.status).toBe(SuggestionStatus.APPROVED);
+      expect(res.action).toBe(ActionDecision.CREATE_TASK);
+      expect(res.decisionReason).toMatch(/no matching ClickUp task/);
     }
   });
 
@@ -140,29 +141,16 @@ describe('Intelligent Decision Engine', () => {
     expect(res.status).toBe(SuggestionStatus.PENDING_REVIEW);
   });
 
-  it('should send to review queue when confidence score is below threshold', () => {
-    const config: any = {
-      operatingMode: OperatingMode.AUTOMATIC,
-      autoApproveMinScore: 0.8,
-      branchFilters: ['main'],
-    };
-
-    const lowConfidenceOutput = { ...baseAiOutput, confidenceScore: 0.65 };
-    const res = engine.evaluate(lowConfidenceOutput, config, 'main');
-    expect(res.status).toBe(SuggestionStatus.PENDING_REVIEW);
+  it('should auto-approve in AUTOMATIC mode whatever the confidence or stored threshold', () => {
+    for (const confidenceScore of [0, 0.55, 0.75]) {
+      const res = engine.evaluate({ ...baseAiOutput, confidenceScore }, autoConfig, 'main');
+      expect(res.status).toBe(SuggestionStatus.APPROVED);
+    }
   });
 
-  it('should auto-approve low confidence commits in AUTOMATIC mode when threshold is 0', () => {
-    const config: any = {
-      operatingMode: OperatingMode.AUTOMATIC,
-      autoApproveMinScore: 0,
-      branchFilters: ['main'],
-      targetListId: 'list-1',
-    };
-
-    const lowConfidenceOutput = { ...baseAiOutput, confidenceScore: 0.55 };
-    const res = engine.evaluate(lowConfidenceOutput, config, 'main');
-    expect(res.status).toBe(SuggestionStatus.APPROVED);
+  it('should still reject IGNORE commits in AUTOMATIC mode', () => {
+    const res = engine.evaluate({ ...baseAiOutput, recommendedAction: 'IGNORE' }, autoConfig, 'main');
+    expect(res.status).toBe(SuggestionStatus.REJECTED);
   });
 
   it('should ignore unmonitored branches based on branchFilters', () => {

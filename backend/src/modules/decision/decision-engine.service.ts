@@ -62,7 +62,6 @@ export class DecisionEngineService {
     branchName: string,
   ): DecisionResult {
     const confidence = aiOutput.confidenceScore;
-    const minThreshold = config?.autoApproveMinScore ?? 0.8;
     const operatingMode = config?.operatingMode ?? OperatingMode.AUTOMATIC;
     const branchFilters = config?.branchFilters ?? DEFAULT_BRANCH_FILTERS;
 
@@ -79,7 +78,7 @@ export class DecisionEngineService {
     }
 
     // 2. Action mapping from AI output
-    const action = ActionDecision[aiOutput.recommendedAction] || ActionDecision.CREATE_TASK;
+    let action: ActionDecision = ActionDecision[aiOutput.recommendedAction] || ActionDecision.CREATE_TASK;
 
     const normalizedTargetId =
       aiOutput.targetExistingTaskId && aiOutput.targetExistingTaskId !== 'null'
@@ -98,21 +97,19 @@ export class DecisionEngineService {
     } else if (operatingMode === OperatingMode.REVIEW) {
       status = SuggestionStatus.PENDING_REVIEW;
       reason = `Repository is in REVIEW mode. Sent to Task Review Center for approval.`;
-    } else if (confidence < minThreshold) {
-      status = SuggestionStatus.PENDING_REVIEW;
-      reason = `Confidence score (${confidence.toFixed(2)}) is below auto-approval threshold (${minThreshold.toFixed(2)}). Sent to Review Center.`;
     } else if (!config?.targetListId) {
       // Without a list there is nowhere to sync to; don't leave it silently APPROVED
       status = SuggestionStatus.PENDING_REVIEW;
       reason = `No target ClickUp list is configured for this repository, so it can't be synced automatically. Set a list ID on the repository, then approve it.`;
-    } else if (needsTargetTask && !normalizedTargetId) {
-      // An update or comment with no known task to attach to: let a person decide
-      status = SuggestionStatus.PENDING_REVIEW;
-      reason = `Recommended ${action} but no matching existing ClickUp task was found. Sent to Review Center; approving will create a new task.`;
     } else {
-      // Auto-approved! Ready to synchronize with ClickUp
+      // AUTOMATIC means no manual step: confidence is recorded for information, never a gate
       status = SuggestionStatus.APPROVED;
-      reason = `Auto-approved in AUTOMATIC mode with high confidence (${confidence.toFixed(2)} >= ${minThreshold.toFixed(2)}).`;
+      reason = `Auto-approved in AUTOMATIC mode (confidence ${confidence.toFixed(2)}).`;
+      if (needsTargetTask && !normalizedTargetId) {
+        // An update or comment with no known task to attach to becomes a new task
+        reason += ` Recommended ${action}, but no matching ClickUp task was found, so a new task is created.`;
+        action = ActionDecision.CREATE_TASK;
+      }
     }
 
     this.logger.log(`Decision made: Action=${action}, Status=${status}, Reason=${reason}`);

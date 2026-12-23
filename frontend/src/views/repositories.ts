@@ -126,7 +126,6 @@ async function openAddRepoModal(ctx: ViewContext) {
 function openConfigModal(repo: Repository, ctx: ViewContext) {
   const cfg = repo.config;
   const currentMode = cfg?.operatingMode === 'REVIEW' ? 'REVIEW' : 'AUTOMATIC';
-  const currentScore = Math.round((cfg?.autoApproveMinScore ?? 0.8) * 100);
   const currentBranches = (cfg?.branchFilters || ['main', 'master', 'develop']).join(', ');
   const diffEnabled = cfg?.enableDiffAnalysis !== false;
 
@@ -141,22 +140,13 @@ function openConfigModal(repo: Repository, ctx: ViewContext) {
           <button type="button" data-mode-pick="REVIEW" class="${currentMode === 'REVIEW' ? 'active' : ''}" style="flex:1">Manual Review</button>
         </div>
         <input type="hidden" name="operatingMode" value="${currentMode}" />
-        <span class="field-hint">Auto approves & syncs commits immediately; Manual Review holds suggestions in Task Review Center.</span>
+        <span class="field-hint">Auto approves & syncs every non-ignored commit immediately, with no review; Manual Review holds suggestions in Task Review Center.</span>
       </div>
 
       <div class="field">
         <label class="field-label" for="cfg-list-id">Target ClickUp List ID</label>
         <input id="cfg-list-id" name="targetListId" class="input mono" value="${escapeHtml(cfg?.targetListId || '')}" placeholder="e.g. 901234567890" />
         <span class="field-hint">Needed to create new ClickUp tasks. Copy it from ClickUp Setup.</span>
-      </div>
-
-      <div class="field">
-        <div class="row-between">
-          <label class="field-label" for="cfg-confidence">Auto-Approve Confidence Threshold</label>
-          <strong id="cfg-confidence-val" class="mono" style="font-size:12px">${currentScore}%</strong>
-        </div>
-        <input id="cfg-confidence" name="autoApproveMinScore" type="range" min="0" max="100" step="5" value="${currentScore}" />
-        <span class="field-hint">Set to 0% to auto-sync all non-ignored commits without review.</span>
       </div>
 
       <div class="field">
@@ -184,18 +174,10 @@ function openConfigModal(repo: Repository, ctx: ViewContext) {
           btn.classList.add('active');
         });
       });
-
-      const range = modalEl.querySelector<HTMLInputElement>('#cfg-confidence');
-      const valEl = modalEl.querySelector<HTMLElement>('#cfg-confidence-val');
-      range?.addEventListener('input', () => {
-        if (valEl) valEl.textContent = `${range.value}%`;
-      });
     },
     onSubmit: async (fd) => {
       const operatingMode = fd.get('operatingMode') === 'REVIEW' ? 'REVIEW' : 'AUTOMATIC';
       const targetListId = String(fd.get('targetListId') || '').trim();
-      const rawScore = fd.get('autoApproveMinScore');
-      const scorePct = rawScore !== null && String(rawScore).trim() !== '' ? Number(rawScore) : 80;
       const branchFilters = String(fd.get('branchFilters') || '')
         .split(',')
         .map((b) => b.trim())
@@ -209,7 +191,6 @@ function openConfigModal(repo: Repository, ctx: ViewContext) {
           body: JSON.stringify({
             operatingMode,
             targetListId,
-            autoApproveMinScore: Math.max(0, Math.min(1, scorePct / 100)),
             branchFilters: branchFilters.length ? branchFilters : ['main'],
             enableDiffAnalysis,
             customInstructions,
@@ -365,7 +346,6 @@ export function renderRepositoriesView(host: HTMLElement, ctx: ViewContext) {
             .map((r) => {
               const manageable = canManageRepo(r);
               const mode = r.config?.operatingMode || 'AUTOMATIC';
-              const minConf = Math.round((r.config?.autoApproveMinScore ?? 0.8) * 100);
               return `
                 <article class="card">
                   <div class="row-between" style="align-items:flex-start">
@@ -376,7 +356,6 @@ export function renderRepositoriesView(host: HTMLElement, ctx: ViewContext) {
                       </div>
                       <div class="row item-meta" style="margin-top:6px;gap:8px">
                         <span class="badge ${mode === 'AUTOMATIC' ? 'badge-brand' : 'badge-warning'}">${mode === 'AUTOMATIC' ? 'Auto Sync' : 'Manual Review'}</span>
-                        <span>Min conf: <strong>${minConf}%</strong></span>
                         ${r.addedBy?.githubLogin ? `<span>by @${escapeHtml(r.addedBy.githubLogin)}</span>` : ''}
                       </div>
                     </div>

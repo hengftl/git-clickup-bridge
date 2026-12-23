@@ -18,17 +18,6 @@ import { renderSkeleton } from '../ui/shell';
 import { showToast } from '../ui/toast';
 import type { ViewContext } from './dashboard';
 
-const THRESHOLD_PRESETS = [0, 0.5, 0.7, 0.8, 0.9];
-
-function thresholdOptionsFor(currentScore: number): number[] {
-  const rounded = Number(currentScore.toFixed(2));
-  const set = new Set<number>(THRESHOLD_PRESETS);
-  if (!Number.isNaN(rounded) && rounded >= 0 && rounded <= 1) {
-    set.add(rounded);
-  }
-  return Array.from(set).sort((a, b) => a - b);
-}
-
 function formatBulkResultToast(
   repoName: string,
   result: BulkApproveResult,
@@ -125,8 +114,6 @@ function renderProjectSyncModesCard(
           ${filtered
             .map((repo) => {
               const isAuto = (repo.config?.operatingMode || 'AUTOMATIC') !== 'REVIEW';
-              const minScore = repo.config?.autoApproveMinScore ?? 0.8;
-              const minPct = Math.round(minScore * 100);
               const hasList = Boolean(repo.config?.targetListId);
               const pendingCount = pendingCountByRepo.get(repo.id) || 0;
               const manageable = canManageRepo(repo);
@@ -135,9 +122,7 @@ function renderProjectSyncModesCard(
               const modeHint = isAuto
                 ? !hasList
                   ? 'Auto enabled — set a ClickUp List ID in Repositories to auto-create new tasks.'
-                  : minScore === 0
-                    ? 'Auto approve & sync — all non-ignored commits sync to ClickUp without review.'
-                    : `Auto approve & sync — commits with ≥ ${minPct}% confidence sync immediately.`
+                  : 'Auto approve & sync — all non-ignored commits sync to ClickUp without review.'
                 : 'Manual review — suggestions wait in Task Review Center for approval.';
 
               return `
@@ -158,25 +143,6 @@ function renderProjectSyncModesCard(
                         ? `<button type="button" data-approve-repo-pending="${escapeHtml(repo.id)}" class="btn btn-success btn-sm" title="Approve and sync all pending suggestions for this project">
                             ${icons.check} Sync Pending (${pendingCount})
                           </button>`
-                        : ''
-                    }
-                    ${
-                      isAuto
-                        ? `<select
-                            data-repo-threshold="${escapeHtml(repo.id)}"
-                            class="select select-sm"
-                            aria-label="Auto-sync confidence threshold for ${escapeHtml(repo.fullName)}"
-                            ${!manageable ? `disabled title="${disabledTitle}"` : 'title="Minimum AI confidence required for auto-sync"'}
-                          >
-                            ${thresholdOptionsFor(minScore)
-                              .map((v) => {
-                                const pct = Math.round(v * 100);
-                                const selected = Math.abs(v - minScore) < 0.005 ? 'selected' : '';
-                                const label = pct === 0 ? 'All (0%)' : `≥ ${pct}% conf`;
-                                return `<option value="${v}" ${selected}>${label}</option>`;
-                              })
-                              .join('')}
-                          </select>`
                         : ''
                     }
                     <div class="segmented" role="group" aria-label="Approve and sync mode for ${escapeHtml(repo.fullName)}">
@@ -528,37 +494,6 @@ export function renderReviewView(host: HTMLElement, ctx: ViewContext) {
         ctx.rerender();
       } catch (err: any) {
         showToast(`Could not update sync mode: ${err.message}`, 'error');
-        ctx.rerender();
-      }
-    });
-  });
-
-  // Auto-sync confidence threshold change
-  host.querySelectorAll<HTMLSelectElement>('[data-repo-threshold]').forEach((select) => {
-    select.addEventListener('change', async () => {
-      const repoId = select.dataset.repoThreshold;
-      if (!repoId) return;
-      const repo = repoById.get(repoId);
-      const nextScore = Number(select.value);
-      if (Number.isNaN(nextScore)) return;
-
-      select.disabled = true;
-      try {
-        const updatedConfig = await fetchJson<RepositoryConfig>(`/repositories/${repoId}/config`, {
-          method: 'PATCH',
-          body: JSON.stringify({ autoApproveMinScore: Math.max(0, Math.min(1, nextScore)) }),
-        });
-        syncRepoConfigInState(repoId, updatedConfig);
-        const pct = Math.round(nextScore * 100);
-        showToast(
-          pct === 0
-            ? `${repo?.fullName || 'Project'} will auto-sync all non-ignored commits without review.`
-            : `${repo?.fullName || 'Project'} auto-sync confidence threshold set to ${pct}%.`,
-          'success',
-        );
-        ctx.rerender();
-      } catch (err: any) {
-        showToast(`Could not update confidence threshold: ${err.message}`, 'error');
         ctx.rerender();
       }
     });

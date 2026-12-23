@@ -101,7 +101,7 @@ describe('AIService & HeuristicProvider', () => {
       expect((await run('feat: fix-free onboarding flow')).category).toBe('Feature');
     });
 
-    it('stays below the default 0.80 auto-approve threshold', async () => {
+    it('keeps keyword-only confidence below 0.80', async () => {
       const best = await run('feat(api): add health endpoint', { rawDiff: '+ code' });
       const weak = await run('stuff', { changedFiles: [] });
       expect(best.confidenceScore).toBeLessThan(0.8);

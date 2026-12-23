@@ -182,7 +182,7 @@ You can customize how GCB behaves per repository:
 
 | Mode | Behavior | Best Used For |
 |---|---|---|
-| **AUTOMATIC** | Analyzes commits and instantly creates or updates ClickUp tasks when confidence &ge; 80%. | Trusted main/master branches, solo developers, fast teams. |
+| **AUTOMATIC** | Analyzes commits and instantly creates or updates ClickUp tasks, with no manual review. Needs a target ClickUp list to create tasks. | Trusted main/master branches, solo developers, fast teams. |
 | **REVIEW** | AI generates the task proposal, objective, and description, but holds it in the **Task Review Center** for 1-click human approval. | Client projects, large teams, QA staging branches. |
 
 You can switch modes anytime from the **📦 Repositories** dashboard.
@@ -251,8 +251,8 @@ GitHub Push / PR
        │
        ▼
 [Intelligent Decision Engine]
-  ├── Automatic Mode & High Confidence ──> [ClickUp API v2] ──> Creates/Updates Task
-  └── Review Mode or Low Confidence ────> [Task Review Center] ──> Awaiting User Approval
+  ├── Automatic Mode ──> [ClickUp API v2] ──> Creates/Updates Task
+  └── Review Mode ─────> [Task Review Center] ──> Awaiting User Approval
 ```
 
 ---

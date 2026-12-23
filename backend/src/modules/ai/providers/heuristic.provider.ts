@@ -115,10 +115,8 @@ export class HeuristicProvider implements IAIProvider {
   }
 
   /**
-   * Keyword rules are a guess, not an analysis. Their confidence stays below the default
-   * auto-approve threshold (0.80), so in AUTOMATIC mode heuristic results go to the Review
-   * Center instead of creating a ClickUp task for every commit. Teams that trust the
-   * heuristic can lower the repository's autoApproveMinScore.
+   * Keyword rules are a guess, not an analysis, so their confidence is capped. The score is
+   * shown to people; it doesn't decide whether an AUTOMATIC repository syncs.
    */
   private scoreConfidence(
     action: AIAnalysisOutput['recommendedAction'],
