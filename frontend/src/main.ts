@@ -126,7 +126,6 @@ function renderActiveView() {
     }
     updateDocumentSeo('signin');
     renderSignIn(app, {
-      onTokenUnlock: unlockWithToken,
       onRetry: () => void init(),
       onOpenDonate: openPublicDonate,
     });
@@ -252,20 +251,6 @@ window.addEventListener('keydown', (e) => {
 
 function isUnauthorized(err: unknown): boolean {
   return err instanceof HttpError && err.status === 401;
-}
-
-async function unlockWithToken(token: string): Promise<string | null> {
-  setStoredApiToken(token);
-  try {
-    await fetchJson<AuthUser>('/auth/me');
-  } catch (err) {
-    setStoredApiToken('');
-    return isUnauthorized(err)
-      ? 'Invalid token. Check it and try again.'
-      : "Can't reach the server. Please try again.";
-  }
-  await init();
-  return null;
 }
 
 async function init() {

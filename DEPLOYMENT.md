@@ -151,7 +151,7 @@ Linking asks GitHub for `repo` and `admin:repo_hook` access. The token is stored
 
 The webhook URL is `WEBHOOK_BASE_URL`, else Render's own address (`RENDER_EXTERNAL_URL`, set automatically), else `APP_URL`, followed by `/api/webhooks/github`.
 
-`API_AUTH_TOKEN` keeps working as an admin key for scripts (`Authorization: Bearer …`). Once `GITHUB_OAUTH_CLIENT_ID` is set, the dashboard always requires a sign-in, even when `API_AUTH_TOKEN` is empty.
+`API_AUTH_TOKEN` keeps working as an admin key for scripts (`Authorization: Bearer …`), but the sign-in page only offers GitHub. Once `GITHUB_OAUTH_CLIENT_ID` is set, the dashboard always requires a sign-in, even when `API_AUTH_TOKEN` is empty.
 
 ---
 
@@ -373,6 +373,6 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 - [ ] Never commit real `.env` files, API tokens, or webhook secrets to Git.
 - [ ] Replace default `ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, and `GITHUB_WEBHOOK_SECRET` values with randomly generated secrets.
-- [ ] Turn on **Sign in with GitHub** (or at least `API_AUTH_TOKEN`) so the dashboard isn't open to anyone, and list only trusted people in `ADMIN_GITHUB_LOGINS`.
+- [ ] Turn on **Sign in with GitHub** so the dashboard isn't open to anyone, and list only trusted people in `ADMIN_GITHUB_LOGINS`.
 - [ ] Always configure a **GitHub Webhook Secret** so GCB verifies `X-Hub-Signature-256` HMAC headers on every incoming webhook.
 - [ ] Restrict PostgreSQL to an internal network (do not publish port `5432` on `0.0.0.0` in production).

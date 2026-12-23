@@ -6,8 +6,6 @@ import { icons } from '../ui/icons';
 const SLOW_CONNECT_MS = 4000;
 
 export interface SignInHandlers {
-  /** Checks an admin API token and signs in with it. Resolves to an error message, or null on success. */
-  onTokenUnlock: (token: string) => Promise<string | null>;
   onRetry: () => void;
   onOpenDonate: () => void;
 }
@@ -54,41 +52,26 @@ function renderSignInOptions(): string {
     `;
   }
 
-  const github = state.authConfig?.githubLoginEnabled
-    ? `
-      <div class="stack-sm">
-        <a href="${API_BASE}/auth/github" data-github-auth class="btn btn-lg btn-github" style="width:100%">
-          ${icons.github} <span data-github-label>Continue with GitHub</span>
-        </a>
-        <p class="field-hint" style="margin:4px 0 0;line-height:1.5">
-          No extra password. New here? Your account is created the first time you sign in, as a <strong>Developer</strong>.
-        </p>
-        <p class="field-hint" style="margin:0">
-          <a href="${API_BASE}/auth/github?intent=register" data-github-auth class="auth-link"><span data-github-label>Use a different GitHub account</span></a>
-        </p>
-      </div>
-    `
-    : `
+  if (!state.authConfig?.githubLoginEnabled) {
+    return `
       <div class="banner banner-warning" style="text-align:left">
-        GitHub sign-in isn't configured on the server yet. An admin can unlock with the API token below.
+        GitHub sign-in isn't configured on the server yet. Ask an admin to set it up.
       </div>
     `;
+  }
 
   return `
-    ${github}
-    <details style="text-align:left">
-      <summary style="cursor:pointer;font-size:12px;color:var(--text-secondary);user-select:none">
-        Use an admin API token instead
-      </summary>
-      <form id="signin-token-form" style="margin-top:10px">
-        <label class="field-label" for="signin-api-token">Admin API token</label>
-        <div class="row" style="margin-top:6px;flex-wrap:nowrap">
-          <input id="signin-api-token" class="input" type="password" placeholder="API_AUTH_TOKEN" autocomplete="off" required aria-describedby="signin-token-error" />
-          <button type="submit" class="btn btn-primary">Unlock</button>
-        </div>
-        <p id="signin-token-error" class="auth-field-error" role="alert"></p>
-      </form>
-    </details>
+    <div class="stack-sm">
+      <a href="${API_BASE}/auth/github" data-github-auth class="btn btn-lg btn-github" style="width:100%">
+        ${icons.github} <span data-github-label>Continue with GitHub</span>
+      </a>
+      <p class="field-hint" style="margin:4px 0 0;line-height:1.5">
+        No extra password. New here? Your account is created the first time you sign in, as a <strong>Developer</strong>.
+      </p>
+      <p class="field-hint" style="margin:0">
+        <a href="${API_BASE}/auth/github?intent=register" data-github-auth class="auth-link"><span data-github-label>Use a different GitHub account</span></a>
+      </p>
+    </div>
   `;
 }
 
@@ -145,36 +128,6 @@ export function renderSignIn(root: HTMLElement, handlers: SignInHandlers) {
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       setGithubLinksBusy(link);
     });
-  });
-
-  const form = root.querySelector<HTMLFormElement>('#signin-token-form');
-  form?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = form.querySelector<HTMLInputElement>('#signin-api-token');
-    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const errorEl = form.querySelector<HTMLElement>('#signin-token-error');
-    if (!input || !button || !errorEl || button.disabled) return;
-
-    errorEl.textContent = '';
-    input.removeAttribute('aria-invalid');
-    const token = input.value.trim();
-    if (!token) {
-      errorEl.textContent = 'Enter the admin API token.';
-      input.focus();
-      return;
-    }
-
-    button.disabled = true;
-    button.textContent = 'Checking…';
-    const error = await handlers.onTokenUnlock(token);
-    if (!error) return;
-
-    button.disabled = false;
-    button.textContent = 'Unlock';
-    errorEl.textContent = error;
-    input.setAttribute('aria-invalid', 'true');
-    input.focus();
-    input.select();
   });
 
   root.querySelector<HTMLAnchorElement>('#link-signin-donate')?.addEventListener('click', (e) => {
