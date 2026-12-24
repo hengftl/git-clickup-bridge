@@ -48,8 +48,11 @@ describe('AIService & HeuristicProvider', () => {
       resolveForUser: jest.fn().mockResolvedValue(resolved),
       serverKeys: jest.fn().mockReturnValue({ source: 'none', keys: [] }),
       recordResult: jest.fn().mockResolvedValue(undefined),
+      clientFor: jest.fn((provider: string) => (provider === 'GEMINI' ? gemini : openai)),
+      takeTrialCommit: jest.fn().mockResolvedValue(true),
+      countWaitingCommits: jest.fn().mockResolvedValue(2),
     };
-    return { gemini, openai, heuristicSpy, aiKeys, service: new AIService(gemini, openai, heuristic, aiKeys) };
+    return { gemini, openai, heuristicSpy, aiKeys, service: new AIService(heuristic, aiKeys) };
   };
 
   it('should fall back from Gemini -> OpenAI -> Heuristic without calling OpenAI twice', async () => {
@@ -92,6 +95,39 @@ describe('AIService & HeuristicProvider', () => {
     expect(gemini.analyzeCommit).not.toHaveBeenCalled();
     expect(openai.analyzeCommit).not.toHaveBeenCalled();
     expect(heuristicSpy).toHaveBeenCalledTimes(1);
+  });
+
+  describe('trial', () => {
+    const trial = { source: 'trial', keys: [geminiKey], trial: { userId: 'u1', used: 3 } };
+
+    it('analyzes with the default AI while trial commits are left', async () => {
+      const { gemini, aiKeys, service } = setup(trial);
+      expect(await service.analyze(sampleInput, repo)).toBe(mockOutput);
+      expect(aiKeys.takeTrialCommit).toHaveBeenCalledWith('u1');
+      expect(gemini.analyzeCommit).toHaveBeenCalledTimes(1);
+    });
+
+    it('analyzes nothing, not even with the built-in engine, once it is used up', async () => {
+      const { gemini, heuristicSpy, aiKeys, service } = setup(trial);
+      aiKeys.takeTrialCommit.mockResolvedValue(false);
+      expect(await service.analyze(sampleInput, repo)).toBeNull();
+      expect(gemini.analyzeCommit).not.toHaveBeenCalled();
+      expect(heuristicSpy).not.toHaveBeenCalled();
+    });
+
+    it('does not use up trial commits of someone with a key', async () => {
+      const { aiKeys, service } = setup({ source: 'personal', keys: [geminiKey] });
+      await service.analyze(sampleInput, repo);
+      expect(aiKeys.takeTrialCommit).not.toHaveBeenCalled();
+    });
+
+    it('reports how much is left and what waits', async () => {
+      const { service } = setup(trial);
+      const info = await service.getActiveProviderInfo({ kind: 'user', role: 'DEVELOPER', userId: 'u1' });
+      expect(info).toEqual(
+        expect.objectContaining({ keySource: 'trial', trial: { used: 3, limit: 3, waitingCommits: 2 } }),
+      );
+    });
   });
 
   it("should report the signed-in user's provider, or the server's for the API token", async () => {

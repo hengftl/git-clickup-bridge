@@ -53,7 +53,7 @@ Ideal for trying out GCB or running it for personal/open-source repositories com
    ENCRYPTION_KEY=replace_with_a_random_32_character_string
    GITHUB_WEBHOOK_SECRET=replace_with_a_strong_webhook_secret
    ```
-   `GEMINI_API_KEY` is used only for repositories added by an admin (`ADMIN_GITHUB_LOGINS`), so people who sign in to your site can't use up your quota. They can save their own key under **Settings → My AI Keys**. For a private team server, set `SHARE_SERVER_AI_KEYS=true` to share your key with every member.
+   `GEMINI_API_KEY` is used for repositories added by an admin (`ADMIN_GITHUB_LOGINS`), and for the first 3 commits of everyone else who signs in. After that they must save their own Gemini, OpenAI, Claude or Qwen key under **Settings → My AI Keys**; until they do, their new commits wait. For a private team server, set `SHARE_SERVER_AI_KEYS=true` to share your key with every member.
 
    Keep `ENCRYPTION_KEY` unchanged: users' saved AI keys are encrypted with it, and changing it means everyone has to enter theirs again.
 4. Deploy and copy your Render URL (e.g., `https://gcb-backend.onrender.com`).

@@ -222,6 +222,44 @@ describe('WebhooksService event handling', () => {
     });
   });
 
+  describe('commits waiting for an AI key', () => {
+    const waiting = (id: string, message: string, branch = 'main') => ({
+      id,
+      sha: id,
+      message,
+      repositoryId: 'repo-1',
+      awaitingKeyBranch: branch,
+      repository: repo,
+    });
+    const setup = (commits: any[]) => {
+      const ctx = makeService();
+      ctx.prisma.commit.findMany = jest.fn().mockResolvedValue(commits);
+      ctx.prisma.commit.update = jest.fn().mockResolvedValue({});
+      return ctx;
+    };
+
+    it('processes them with the branch they arrived on, and carries on after a failure', async () => {
+      const { service, syncDispatcher } = setup([waiting('c1', 'feat: one'), waiting('c2', 'PR #5: two')]);
+      syncDispatcher.processCommit.mockRejectedValueOnce(new Error('ClickUp 500'));
+      await service.resumeWaitingCommits();
+      expect(syncDispatcher.processCommit.mock.calls).toEqual([
+        ['c1', { filterBranch: 'main' }],
+        ['c2', { filterBranch: 'main' }],
+      ]);
+    });
+
+    it('drops the merge commit of a pull request that has a task by now, and unmonitored branches', async () => {
+      const { service, prisma, syncDispatcher } = setup([
+        waiting('c1', 'Add login (#5)'),
+        waiting('c2', 'feat: two', 'old-branch'),
+      ]);
+      prisma.taskSuggestion.findFirst.mockResolvedValue({ id: 'sug-1' });
+      await service.resumeWaitingCommits();
+      expect(syncDispatcher.processCommit).not.toHaveBeenCalled();
+      expect(prisma.commit.update).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('extracts PR numbers from merge and squash commit messages', () => {
     expect(extractPullRequestNumber('Merge pull request #42 from acme/feat')).toBe(42);
     expect(extractPullRequestNumber('Add login page (#7)\n\n* details')).toBe(7);

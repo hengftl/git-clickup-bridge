@@ -1,3 +1,8 @@
+/** "1 commit", "2 commits" */
+export function countCommits(n: number): string {
+  return `${n} commit${n === 1 ? '' : 's'}`;
+}
+
 export function escapeHtml(str: unknown): string {
   if (str === null || str === undefined) return '';
   return String(str)

@@ -135,7 +135,7 @@ export interface LinkedAccount {
   repositoryCount: number;
 }
 
-export type AIKeyProvider = 'GEMINI' | 'OPENAI';
+export type AIKeyProvider = 'GEMINI' | 'OPENAI' | 'CLAUDE' | 'QWEN';
 
 /** One of my saved AI keys. The key itself is never sent back. */
 export interface SavedAIKey {
@@ -184,8 +184,10 @@ export interface SystemSettings {
     provider: string;
     model: string;
     hasApiKey: boolean;
-    /** Whose key analyzes the repositories I add: my own, the server's, or none. */
-    keySource?: 'personal' | 'server' | 'none';
+    /** Whose key analyzes the repositories I add: my own, the server's (trial: for a few commits), or none. */
+    keySource?: 'personal' | 'server' | 'trial' | 'none';
+    /** Set while I have no key of my own and need one after the trial. */
+    trial?: { used: number; limit: number; waitingCommits: number };
   };
   clickup?: {
     isConfigured: boolean;

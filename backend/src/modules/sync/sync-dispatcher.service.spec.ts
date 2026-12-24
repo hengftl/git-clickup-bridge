@@ -102,6 +102,24 @@ describe('SyncDispatcherService', () => {
     });
   });
 
+  it('marks a commit as waiting, and suggests nothing, when the AI needs a key first', async () => {
+    const { prisma, aiService, service } = makeMocks();
+    prisma.commit = {
+      findUnique: jest.fn().mockResolvedValue(commitRow({ branch: 'feat/login' })),
+      update: jest.fn().mockResolvedValue({}),
+    };
+    prisma.taskSuggestion.findFirst = jest.fn().mockResolvedValue(null);
+    prisma.taskSuggestion.create = jest.fn();
+    aiService.analyze.mockResolvedValue(null);
+
+    expect(await service.processCommit('c-1', { filterBranch: 'main' })).toBeNull();
+    expect(prisma.commit.update).toHaveBeenCalledWith({
+      where: { id: 'c-1' },
+      data: { awaitingKeyBranch: 'main' },
+    });
+    expect(prisma.taskSuggestion.create).not.toHaveBeenCalled();
+  });
+
   describe('commits that reference a ClickUp task', () => {
     const linkedTask = {
       id: '86b2x1y3z',

@@ -47,6 +47,19 @@ export class AIProviderError extends Error {
   }
 }
 
+/** The result of checking a user's key before it is saved. */
+export interface AIKeyCheck {
+  /** The provider definitely refuses the key; false when it couldn't be asked. */
+  rejected: boolean;
+  /** Where the key works, for a provider whose keys belong to one region. */
+  baseURL?: string;
+}
+
 export interface IAIProvider {
   analyzeCommit(input: AIAnalysisInput, credential: AIProviderCredential): Promise<AIAnalysisOutput>;
+}
+
+/** A provider that is called with an API key. */
+export interface IKeyedAIProvider extends IAIProvider {
+  checkKey(apiKey: string): Promise<AIKeyCheck>;
 }

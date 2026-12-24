@@ -25,12 +25,7 @@ export class SettingsController {
     const aiInfo = await this.aiService.getActiveProviderInfo(req?.auth);
 
     return {
-      ai: {
-        provider: aiInfo.provider,
-        model: aiInfo.model,
-        hasApiKey: aiInfo.hasApiKey,
-        keySource: aiInfo.keySource,
-      },
+      ai: aiInfo,
       clickup: {
         isConfigured: hasClickUpEnv || Boolean(clickupIntegration?.isActive),
         source: hasClickUpEnv

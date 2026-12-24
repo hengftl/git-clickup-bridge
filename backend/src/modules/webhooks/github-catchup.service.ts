@@ -141,9 +141,12 @@ export class GitHubCatchUpService implements OnModuleInit, OnModuleDestroy {
           if (commits.length === 0) continue;
 
           // "Known" = already has a suggestion. A commit row without one means processing
-          // stopped partway, so it is picked up again.
+          // stopped partway, so it is picked up again, unless it is waiting for an AI key.
           const known = await this.prisma.commit.findMany({
-            where: { sha: { in: commits.map((c) => c.sha) }, suggestions: { some: {} } },
+            where: {
+              sha: { in: commits.map((c) => c.sha) },
+              OR: [{ suggestions: { some: {} } }, { awaitingKeyBranch: { not: null } }],
+            },
             select: { sha: true },
           });
           const knownShas = new Set(known.map((k) => k.sha));

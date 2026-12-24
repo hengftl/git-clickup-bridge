@@ -2,30 +2,32 @@ import { Injectable, Logger } from '@nestjs/common';
 import {
   AIAnalysisInput,
   AIAnalysisOutput,
+  AIKeyCheck,
   AIProviderCredential,
   AIProviderError,
-  IAIProvider,
+  IKeyedAIProvider,
 } from '../interfaces/ai-provider.interface';
 import { redactSensitiveData } from '../../../common/security/redact.util';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 @Injectable()
-export class GeminiProvider implements IAIProvider {
+export class GeminiProvider implements IKeyedAIProvider {
   private readonly logger = new Logger(GeminiProvider.name);
 
-  /** Whether Google definitely rejects this key. Listing models is free. */
-  async isKeyRejected(apiKey: string): Promise<boolean> {
+  /** Listing models is free. */
+  async checkKey(apiKey: string): Promise<AIKeyCheck> {
     try {
       const res = await fetch(`${API_BASE}/models?pageSize=1`, {
         headers: { 'x-goog-api-key': apiKey },
         signal: AbortSignal.timeout(10_000),
       });
       // Google answers 400 (not 401) for an invalid key
-      return res.status === 401 || (res.status === 400 && /api[ _]key/i.test(await res.text()));
+      const rejected = res.status === 401 || (res.status === 400 && /api[ _]key/i.test(await res.text()));
+      return { rejected };
     } catch (err: any) {
       this.logger.warn(`Could not check a Gemini key: ${err.message}`);
-      return false;
+      return { rejected: false };
     }
   }
 

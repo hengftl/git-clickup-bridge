@@ -36,6 +36,8 @@ enum OperatingMode {
 enum AIKeyProvider {
   GEMINI
   OPENAI
+  CLAUDE
+  QWEN
 }
 
 model User {
@@ -54,6 +56,7 @@ model User {
   githubAccounts    GitHubAccount[]
   addedRepositories Repository[]    @relation("RepositoryAddedBy")
   aiKeys            UserAIKey[]
+  trialCommitsUsed  Int             @default(0) // Commits analyzed with the default AI, without a key of their own
 }
 
 /// A user's own AI API key. It pays for analyzing commits in the repositories that user added.
@@ -63,6 +66,7 @@ model UserAIKey {
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   provider     AIKeyProvider
   encryptedKey String // Encrypted API key; never returned by the API
+  baseURL      String? // Official regional endpoint the key works at (Qwen only)
   lastFour     String // Last 4 characters, so the user can recognize the key
   lastUsedAt   DateTime? // Last analysis that succeeded with this key
   lastError    String? // Why the last analysis with this key failed; null once it works again
@@ -161,23 +165,24 @@ model WebhookEvent {
 }
 
 model Commit {
-  id           String             @id @default(uuid())
-  sha          String             @unique
-  message      String             @db.Text
-  authorName   String?
-  authorEmail  String?
-  authorLogin  String? // GitHub username of the author, when GitHub knows it
-  branch       String
-  url          String?
-  repositoryId String
-  repository   Repository         @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
-  changedFiles String[]           @default([])
-  additions    Int                @default(0)
-  deletions    Int                @default(0)
-  rawDiff      String?            @db.Text
-  createdAt    DateTime           @default(now())
-  analyses     AIAnalysisResult[]
-  suggestions  TaskSuggestion[]
+  id                String             @id @default(uuid())
+  sha               String             @unique
+  message           String             @db.Text
+  authorName        String?
+  authorEmail       String?
+  authorLogin       String? // GitHub username of the author, when GitHub knows it
+  branch            String
+  url               String?
+  repositoryId      String
+  repository        Repository         @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  changedFiles      String[]           @default([])
+  additions         Int                @default(0)
+  deletions         Int                @default(0)
+  rawDiff           String?            @db.Text
+  awaitingKeyBranch String? // Set while the commit waits for an AI key: the branch to check filters with
+  createdAt         DateTime           @default(now())
+  analyses          AIAnalysisResult[]
+  suggestions       TaskSuggestion[]
 
   @@index([authorLogin])
 }

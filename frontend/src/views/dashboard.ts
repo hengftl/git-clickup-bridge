@@ -1,7 +1,7 @@
 import { fetchJson } from '../api';
-import { canReview, isAdmin, isSignedInUser, loadDashboard, loadSuggestions, state } from '../state';
+import { canReview, isAdmin, isSignedInUser, loadDashboard, loadSuggestions, state, trialEnded } from '../state';
 import type { TabId } from '../types';
-import { escapeHtml, exactTime, relativeTime, sanitizeExternalUrl } from '../ui/format';
+import { countCommits, escapeHtml, exactTime, relativeTime, sanitizeExternalUrl } from '../ui/format';
 import { icons } from '../ui/icons';
 import { renderSkeleton } from '../ui/shell';
 import { showToast } from '../ui/toast';
@@ -32,9 +32,29 @@ export function renderDashboardView(host: HTMLElement, ctx: ViewContext) {
   const hasRepos = o.totalRepositories > 0;
   const hasActivity = o.totalCommits > 0 || o.totalTasksCreated > 0;
   const showChecklist = !clickupReady || !hasRepos;
+  const ended = trialEnded();
 
   host.innerHTML = `
     <div class="stack">
+      ${
+        ended
+          ? `
+        <section class="card banner-brand">
+          <div class="row-between">
+            <div style="min-width:0;flex:1">
+              <h2 class="card-title">${icons.sparkles} Add your AI key to continue</h2>
+              <p class="card-sub">You have used your ${countCommits(ended.limit)} on the default AI. ${
+                ended.waitingCommits > 0
+                  ? `${countCommits(ended.waitingCommits)} waiting will be analyzed once you save a key.`
+                  : 'New commits in the repositories you added will wait until you save a key.'
+              }</p>
+            </div>
+            <button type="button" data-go="settings" class="btn btn-primary">Add AI Key</button>
+          </div>
+        </section>
+      `
+          : ''
+      }
       ${
         showChecklist
           ? `

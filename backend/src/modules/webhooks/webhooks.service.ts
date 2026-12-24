@@ -3,7 +3,8 @@ import { PrismaService } from '../../database/prisma.service';
 import { SyncDispatcherService } from '../sync/sync-dispatcher.service';
 import { GitHubDiffService } from './github-diff.service';
 import { isBranchMonitored } from '../decision/decision-engine.service';
-import { SuggestionStatus } from '@prisma/client';
+import { isServerKeyShared } from '../ai/ai-keys.service';
+import { Role, SuggestionStatus } from '@prisma/client';
 
 /**
  * Delay before each automatic retry of a failed webhook (minutes). After the last one the
@@ -11,11 +12,15 @@ import { SuggestionStatus } from '@prisma/client';
  */
 export const WEBHOOK_RETRY_DELAYS_MINUTES = [1, 5, 30, 120];
 
+/** Waiting commits analyzed per sweep: a backlog shouldn't hit the new key's rate limit. */
+const WAITING_COMMITS_PER_SWEEP = 5;
+
 @Injectable()
 export class WebhooksService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WebhooksService.name);
   private readonly inFlightIds = new Set<string>();
   private recoveryTimer: NodeJS.Timeout | null = null;
+  private resumingWaiting = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -29,11 +34,13 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     // Recover any webhook events left unprocessed after a restart/redeploy
     setTimeout(() => {
       void this.recoverPendingWebhooks();
+      void this.resumeWaitingCommits();
     }, 5_000).unref();
 
     // Periodically sweep for unprocessed events (every 60s)
     this.recoveryTimer = setInterval(() => {
       void this.recoverPendingWebhooks();
+      void this.resumeWaitingCommits();
     }, 60_000);
     this.recoveryTimer.unref();
   }
@@ -80,6 +87,60 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
     } catch (err: any) {
       this.logger.warn(`Pending webhook recovery sweep skipped: ${err.message}`);
       return 0;
+    }
+  }
+
+  /**
+   * Analyze commits that arrived after a user's trial ended, once that user has saved a key (or
+   * doesn't need one any more). Oldest first, a few per sweep.
+   */
+  async resumeWaitingCommits(): Promise<void> {
+    if (this.resumingWaiting) return;
+    this.resumingWaiting = true;
+    try {
+      const waiting = await this.prisma.commit.findMany({
+        where: {
+          awaitingKeyBranch: { not: null },
+          suggestions: { none: {} },
+          repository: {
+            isActive: true,
+            ...(isServerKeyShared()
+              ? {}
+              : {
+                  OR: [
+                    { addedById: null },
+                    { addedBy: { role: Role.ADMIN } },
+                    { addedBy: { aiKeys: { some: {} } } },
+                  ],
+                }),
+          },
+        },
+        include: { repository: { include: { config: true } } },
+        orderBy: { createdAt: 'asc' },
+        take: WAITING_COMMITS_PER_SWEEP,
+      });
+
+      for (const commit of waiting) {
+        const branch = commit.awaitingKeyBranch!;
+        try {
+          // Its pull request may have a task by now, maybe from this same backlog
+          const prNumber = extractPullRequestNumber(commit.message) ?? pullRequestRecordNumber(commit.message);
+          const hasTask =
+            prNumber !== null && (await this.findPullRequestSuggestion(commit.repositoryId, prNumber));
+          if (hasTask || !isBranchMonitored(commit.repository.config, branch)) {
+            await this.prisma.commit.update({ where: { id: commit.id }, data: { awaitingKeyBranch: null } });
+            continue;
+          }
+          await this.syncDispatcher.processCommit(commit.id, { filterBranch: branch });
+        } catch (err: any) {
+          // Tried again next sweep, unless it got a suggestion: a failed ClickUp sync shows up there
+          this.logger.error(`Failed to process waiting commit ${commit.sha.slice(0, 7)}: ${err.message}`);
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(`Waiting commit sweep skipped: ${err.message}`);
+    } finally {
+      this.resumingWaiting = false;
     }
   }
 
@@ -348,6 +409,12 @@ export class WebhooksService implements OnModuleInit, OnModuleDestroy {
 /** Commit message prefix used for PR records, e.g. "PR #12:". */
 export function pullRequestMessagePrefix(prNumber: number): string {
   return `PR #${prNumber}:`;
+}
+
+/** The PR number of a commit stored for a pull request ("PR #12: ..."), or null. */
+function pullRequestRecordNumber(message: string): number | null {
+  const match = message.match(/^PR #(\d+):/);
+  return match ? Number(match[1]) : null;
 }
 
 /**

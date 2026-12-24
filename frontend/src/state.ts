@@ -186,6 +186,12 @@ export async function loadLinkedAccounts() {
 }
 
 /** A failure here must not take the rest of Settings down with it. */
+/** Set once my trial of the default AI is used up and new commits wait for a key of my own. */
+export function trialEnded() {
+  const trial = state.settings?.ai?.trial;
+  return trial && trial.used >= trial.limit ? trial : null;
+}
+
 export async function loadAIKeys() {
   if (!isSignedInUser()) return;
   state.aiKeys = await fetchJson<SavedAIKey[]>('/settings/ai-keys').catch(() => null);

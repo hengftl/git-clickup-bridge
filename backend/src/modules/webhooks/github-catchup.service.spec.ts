@@ -72,7 +72,10 @@ describe('GitHubCatchUpService', () => {
     expect(githubDiffService.listBranchCommits).toHaveBeenCalledWith('acme/app', 'main', expect.any(Date));
     expect(prisma.commit.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { sha: { in: ['aaa1111', 'bbb2222'] }, suggestions: { some: {} } },
+        where: {
+          sha: { in: ['aaa1111', 'bbb2222'] },
+          OR: [{ suggestions: { some: {} } }, { awaitingKeyBranch: { not: null } }],
+        },
       }),
     );
     expect(webhooksService.ingestPushCommit).toHaveBeenCalledTimes(1);

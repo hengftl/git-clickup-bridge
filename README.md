@@ -142,9 +142,11 @@ GCB includes a **built-in deterministic heuristic engine** that works completely
 - Compatible with any OpenAI-compatible provider (Azure OpenAI, Ollama, Groq, vLLM, DeepSeek).
 
 **Who pays for AI when several people use one server?** Each commit is analyzed with the key of the person who **added the repository**:
-- **Their own key:** anyone who signs in with GitHub can save a Gemini or OpenAI key under **Settings → My AI Keys**. It is stored encrypted and never shown again. If it fails, the free built-in engine is used, never the server's key.
-- **The server's keys** (`GEMINI_API_KEY` / `OPENAI_API_KEY`): used only for repositories added by an admin who hasn't saved a key of their own. Set `SHARE_SERVER_AI_KEYS=true` to use them for everyone.
-- **Neither:** the free built-in engine.
+- **Their own key:** anyone who signs in with GitHub can save a Gemini, OpenAI, Claude or Qwen key under **Settings → My AI Keys**. It is stored encrypted and never shown again. If it fails, the free built-in engine is used, never the server's key.
+- **The first 3 commits:** without a key of their own, a user's first 3 commits are analyzed with the server's default AI (`GEMINI_API_KEY` / `OPENAI_API_KEY`, or the built-in engine if neither is set). After that they must save a key to continue. New commits wait, and are analyzed once the key is saved. Commits that name a ClickUp task (`CU-<id>`) need no AI and never wait.
+- **Admins:** repositories added by an admin use the server's keys without a limit. Set `SHARE_SERVER_AI_KEYS=true` to do the same for everyone.
+
+Users' own Claude and Qwen keys use `claude-opus-5-6` and `qwen3.8-flash`; set `CLAUDE_MODEL` or `QWEN_MODEL` on the server to change that. Qwen keys must come from Alibaba Cloud Model Studio in the Singapore or Beijing region.
 
 ---
 

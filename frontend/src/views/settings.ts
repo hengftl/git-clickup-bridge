@@ -8,9 +8,10 @@ import {
   loadSettings,
   loadUsers,
   state,
+  trialEnded,
 } from '../state';
 import type { AIKeyProvider } from '../types';
-import { escapeHtml, exactTime, sanitizeExternalUrl } from '../ui/format';
+import { countCommits, escapeHtml, exactTime, sanitizeExternalUrl } from '../ui/format';
 import { icons } from '../ui/icons';
 import { confirmDialog } from '../ui/modal';
 import { renderSkeleton } from '../ui/shell';
@@ -27,19 +28,32 @@ const AI_KEY_PROVIDERS: Array<{ id: AIKeyProvider; name: string; hint: string; u
   {
     id: 'OPENAI',
     name: 'OpenAI',
-    hint: 'Paid; used if there is no Gemini key or it fails',
+    hint: 'Paid',
     url: 'https://platform.openai.com/api-keys',
+  },
+  {
+    id: 'CLAUDE',
+    name: 'Claude',
+    hint: 'Paid',
+    url: 'https://platform.claude.com/settings/keys',
+  },
+  {
+    id: 'QWEN',
+    name: 'Qwen',
+    hint: 'Alibaba Cloud Model Studio, Singapore or Beijing region',
+    url: 'https://www.alibabacloud.com/help/en/model-studio/get-api-key',
   },
 ];
 
 function renderAIKeysSection(): string {
   const keys = state.aiKeys;
+  const trial = state.settings?.ai?.trial;
   return `
     <section class="card">
       <div class="card-header">
         <div>
           <h2 class="card-title">${icons.sparkles} My AI Keys</h2>
-          <p class="card-sub">Optional. Your key analyzes commits in the repositories <strong>you added</strong>, including commits by teammates.</p>
+          <p class="card-sub">${trial ? `Needed after your ${countCommits(trial.limit)} on the default AI. ` : ''}Your key analyzes commits in the repositories <strong>you added</strong>, including commits by teammates.</p>
         </div>
       </div>
 
@@ -91,7 +105,7 @@ function renderAIKeysSection(): string {
       }
 
       <p class="field-hint" style="margin:12px 0 0;line-height:1.5">
-        Keys are stored encrypted and never shown again. If your key fails, the free built-in engine is used instead.
+        Keys are stored encrypted and never shown again. With several keys, they are tried from top to bottom. If all of them fail, the free built-in engine is used.
       </p>
     </section>
   `;
@@ -229,12 +243,18 @@ export function renderSettingsView(host: HTMLElement, ctx: ViewContext) {
 
   const aiProvider = state.settings?.ai?.provider || 'heuristic-fallback';
   const keySource = state.settings?.ai?.keySource || 'none';
+  const trial = state.settings?.ai?.trial;
+  const ended = trialEnded();
   const providerHint =
-    keySource === 'personal'
-      ? 'Your own API key, for the repositories you add'
-      : keySource === 'server'
-        ? `The server's API key${isSignedInUser() ? ', for the repositories you add' : ''}`
-        : `Free built-in engine${isSignedInUser() ? ', for the repositories you add' : ' (no API key set)'}`;
+    ended
+      ? 'Paused for the repositories you add, until you save your own API key'
+      : trial
+        ? 'Default AI, for your first commits'
+        : keySource === 'personal'
+          ? 'Your own API key, for the repositories you add'
+          : keySource === 'server'
+            ? `The server's API key${isSignedInUser() ? ', for the repositories you add' : ''}`
+            : `Free built-in engine${isSignedInUser() ? ', for the repositories you add' : ' (no API key set)'}`;
 
   host.innerHTML = `
     <div class="stack" style="max-width:780px">
@@ -257,6 +277,28 @@ export function renderSettingsView(host: HTMLElement, ctx: ViewContext) {
             <span class="badge badge-brand mono">${escapeHtml(aiProvider)}</span>
           </div>
 
+          ${
+            trial
+              ? `<div class="kv-row">
+                  <div>
+                    <div class="item-title">Free Trial</div>
+                    <div class="item-meta">${
+                      ended
+                        ? `Save your own API key below to continue.${
+                            ended.waitingCommits > 0
+                              ? ` ${countCommits(ended.waitingCommits)} waiting will then be analyzed.`
+                              : ''
+                          }`
+                        : `After ${countCommits(trial.limit)}, you need your own API key to continue`
+                    }</div>
+                  </div>
+                  <span class="badge ${ended ? 'badge-warning' : 'badge-success'}">${
+                    ended ? 'Used up' : `${trial.limit - trial.used} of ${trial.limit} left`
+                  }</span>
+                </div>`
+              : ''
+          }
+
           <div class="kv-row">
             <div>
               <div class="item-title">Active Model</div>
@@ -270,8 +312,8 @@ export function renderSettingsView(host: HTMLElement, ctx: ViewContext) {
               <div class="item-title">AI Key Status</div>
               <div class="item-meta">Semantic reasoning vs. zero-cost heuristic fallback</div>
             </div>
-            <span class="badge ${state.settings?.ai?.hasApiKey ? 'badge-success' : 'badge-warning'}">
-              ${state.settings?.ai?.hasApiKey ? 'API Active' : 'Offline Heuristic'}
+            <span class="badge ${!ended && state.settings?.ai?.hasApiKey ? 'badge-success' : 'badge-warning'}">
+              ${ended ? 'Key Needed' : state.settings?.ai?.hasApiKey ? 'API Active' : 'Offline Heuristic'}
             </span>
           </div>
 
@@ -345,7 +387,11 @@ export function renderSettingsView(host: HTMLElement, ctx: ViewContext) {
           method: 'PUT',
           body: JSON.stringify({ apiKey }),
         });
-        showToast(`${form.dataset.name} key saved.`, 'success');
+        const waiting = trialEnded()?.waitingCommits || 0;
+        showToast(
+          `${form.dataset.name} key saved.${waiting ? ` Analyzing ${countCommits(waiting)} that waited; this can take a few minutes.` : ''}`,
+          'success',
+        );
         await Promise.all([loadAIKeys(), loadSettings()]);
         ctx.rerender();
       } catch (err: any) {

@@ -13,8 +13,8 @@ export function redactSensitiveData(text: string): string {
     { regex: /pk_\d+_[A-Za-z0-9_-]+/g, replacement: '[REDACTED_CLICKUP_TOKEN]' },
     // GitHub token (ghp, gho, ghu, ghs, ghr)
     { regex: /gh[pousr]_[A-Za-z0-9_]{36,255}/g, replacement: '[REDACTED_GITHUB_TOKEN]' },
-    // OpenAI API keys
-    { regex: /sk-[a-zA-Z0-9]{32,64}/g, replacement: '[REDACTED_OPENAI_KEY]' },
+    // OpenAI, Claude and Qwen API keys, including sk-proj-... and sk-ant-...
+    { regex: /\bsk-[a-zA-Z0-9_-]{32,}/g, replacement: '[REDACTED_OPENAI_KEY]' },
     // Generic API Keys / Secrets assignment in code or env
     { regex: /(api[_-]?key|secret|token|password|auth[_-]?token|private[_-]?key)\s*[:=]\s*['"][^'"\s]{8,}['"]/gi, 
       replacement: '$1="[REDACTED_SECRET]"' },

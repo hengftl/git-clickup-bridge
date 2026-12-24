@@ -151,6 +151,16 @@ export class SyncDispatcherService {
       customInstructions: config?.customInstructions || undefined,
     };
     const aiOutput = await this.aiService.analyze(aiInput, repo);
+    if (!aiOutput) {
+      this.logger.log(
+        `Commit ${commit.sha.slice(0, 7)} waits: whoever added ${repo.fullName} has used up the trial and has no AI key.`,
+      );
+      await this.prisma.commit.update({
+        where: { id: commit.id },
+        data: { awaitingKeyBranch: filterBranch },
+      });
+      return null;
+    }
 
     // 2b. Only trust a target task the AI picked from the real list; an invented ID would
     // make the sync fail (or comment on a task that has nothing to do with this commit).

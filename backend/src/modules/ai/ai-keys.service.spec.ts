@@ -31,7 +31,10 @@ describe('AIKeysService', () => {
 
   const setup = (user: any = null) => {
     const prisma: any = {
-      user: { findUnique: jest.fn().mockResolvedValue(user) },
+      user: {
+        findUnique: jest.fn().mockResolvedValue(user),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
       userAIKey: {
         upsert: jest.fn().mockResolvedValue({ provider: 'GEMINI', lastFour: '1234' }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -39,28 +42,48 @@ describe('AIKeysService', () => {
       },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
     };
-    const gemini: any = { isKeyRejected: jest.fn().mockResolvedValue(false) };
-    const openai: any = { isKeyRejected: jest.fn().mockResolvedValue(false) };
-    return { prisma, gemini, openai, service: new AIKeysService(prisma, gemini, openai) };
+    const client = (): any => ({ checkKey: jest.fn().mockResolvedValue({ rejected: false }) });
+    const [gemini, openai, claude, qwen] = [client(), client(), client(), client()];
+    return { prisma, gemini, qwen, service: new AIKeysService(prisma, gemini, openai, claude, qwen) };
   };
 
   const addedBy = (id: string | null, githubWebhookId: string | null = '99') => ({ addedById: id, githubWebhookId });
 
   describe('whose key analyzes a repository', () => {
-    it("uses only the adder's own keys, Gemini first", async () => {
+    it("uses only the adder's own keys, in a fixed order", async () => {
       const { service } = setup({
         role: Role.DEVELOPER,
-        aiKeys: [row(AIKeyProvider.OPENAI, 'user-openai'), row(AIKeyProvider.GEMINI)],
+        aiKeys: [
+          { ...row(AIKeyProvider.QWEN, 'user-qwen'), baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+          row(AIKeyProvider.CLAUDE, 'user-claude'),
+          row(AIKeyProvider.OPENAI, 'user-openai'),
+          row(AIKeyProvider.GEMINI),
+        ],
       });
       const { source, keys } = await service.resolveForRepository(addedBy('u1'));
 
       expect(source).toBe('personal');
-      expect(keys.map((k) => k.credential.apiKey)).toEqual([USER_KEY, 'user-openai']);
+      expect(keys.map((k) => k.credential.apiKey)).toEqual([USER_KEY, 'user-openai', 'user-claude', 'user-qwen']);
+      expect(keys[3].credential.baseURL).toBe('https://dashscope.aliyuncs.com/compatible-mode/v1');
     });
 
-    it("never gives a developer without a key the server's key", async () => {
-      const { service } = setup({ role: Role.DEVELOPER, aiKeys: [] });
-      expect(await service.resolveForRepository(addedBy('u1'))).toEqual({ source: 'none', keys: [] });
+    it("gives a developer without a key the server's key only as a trial", async () => {
+      const { service } = setup({ role: Role.DEVELOPER, aiKeys: [], trialCommitsUsed: 1 });
+      const { source, keys, trial } = await service.resolveForRepository(addedBy('u1'));
+      expect(source).toBe('trial');
+      expect(trial).toEqual({ userId: 'u1', used: 1 });
+      expect(keys[0].credential.apiKey).toBe('server-gemini');
+    });
+
+    it('counts trial commits in one conditional update, so parallel pushes stay within the limit', async () => {
+      const { service, prisma } = setup();
+      expect(await service.takeTrialCommit('u1')).toBe(true);
+      expect(prisma.user.updateMany).toHaveBeenCalledWith({
+        where: { id: 'u1', trialCommitsUsed: { lt: 3 } },
+        data: { trialCommitsUsed: { increment: 1 } },
+      });
+      prisma.user.updateMany.mockResolvedValue({ count: 0 });
+      expect(await service.takeTrialCommit('u1')).toBe(false);
     });
 
     it("uses the server's keys for an admin without a key", async () => {
@@ -122,9 +145,16 @@ describe('AIKeysService', () => {
 
     it('refuses a key the provider rejects', async () => {
       const { service, prisma, gemini } = setup();
-      gemini.isKeyRejected.mockResolvedValue(true);
+      gemini.checkKey.mockResolvedValue({ rejected: true });
       await expect(service.save('u1', AIKeyProvider.GEMINI, USER_KEY)).rejects.toThrow(BadRequestException);
       expect(prisma.userAIKey.upsert).not.toHaveBeenCalled();
+    });
+
+    it('remembers the region of a Qwen key', async () => {
+      const { service, prisma, qwen } = setup();
+      qwen.checkKey.mockResolvedValue({ rejected: false, baseURL: 'https://region' });
+      await service.save('u1', AIKeyProvider.QWEN, USER_KEY);
+      expect(prisma.userAIKey.upsert.mock.calls[0][0].update.baseURL).toBe('https://region');
     });
 
     it("removes only the user's own key", async () => {
@@ -141,6 +171,7 @@ describe('AIKeysService', () => {
     expect(describeKeyFailure(new AIProviderError('key sk-abc is bad', 401))).toMatch(/rejected this key/);
     expect(describeKeyFailure(new AIProviderError('API key not valid', 400))).toMatch(/rejected this key/);
     expect(describeKeyFailure(new AIProviderError('Bad schema', 400))).toBe('The provider returned an error (HTTP 400).');
+    expect(describeKeyFailure(new AIProviderError('Your credit balance is too low', 400))).toMatch(/out of credit/);
     expect(describeKeyFailure(new AIProviderError('slow down', 429))).toMatch(/quota/);
     expect(describeKeyFailure(new SecretDecryptionError())).toMatch(/Enter it again/);
     expect(describeKeyFailure(new Error('socket sk-abc'))).not.toContain('sk-abc');
