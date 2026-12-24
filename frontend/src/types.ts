@@ -135,6 +135,18 @@ export interface LinkedAccount {
   repositoryCount: number;
 }
 
+export type AIKeyProvider = 'GEMINI' | 'OPENAI';
+
+/** One of my saved AI keys. The key itself is never sent back. */
+export interface SavedAIKey {
+  provider: AIKeyProvider;
+  lastFour: string;
+  lastUsedAt: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+  updatedAt: string;
+}
+
 export interface GitHubRepo {
   githubRepoId: string;
   fullName: string;
@@ -172,8 +184,8 @@ export interface SystemSettings {
     provider: string;
     model: string;
     hasApiKey: boolean;
-    geminiConfigured?: boolean;
-    openaiConfigured?: boolean;
+    /** Whose key analyzes the repositories I add: my own, the server's, or none. */
+    keySource?: 'personal' | 'server' | 'none';
   };
   clickup?: {
     isConfigured: boolean;

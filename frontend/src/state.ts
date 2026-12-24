@@ -11,6 +11,7 @@ import type {
   LinkedAccount,
   Repository,
   RepositoryConfig,
+  SavedAIKey,
   Suggestion,
   SyncLog,
   SystemSettings,
@@ -46,6 +47,8 @@ export interface AppState {
   settings: SystemSettings | null;
   teamUsers: TeamUser[] | null;
   linkedAccounts: LinkedAccount[];
+  /** My saved AI keys; null when they could not be loaded. */
+  aiKeys: SavedAIKey[] | null;
 
   // UI view state
   repoScope: 'all' | 'mine';
@@ -93,6 +96,7 @@ export const state: AppState = {
   settings: null,
   teamUsers: null,
   linkedAccounts: [],
+  aiKeys: null,
 
   repoScope: 'all',
   reviewScope: 'all',
@@ -181,6 +185,12 @@ export async function loadLinkedAccounts() {
     : [];
 }
 
+/** A failure here must not take the rest of Settings down with it. */
+export async function loadAIKeys() {
+  if (!isSignedInUser()) return;
+  state.aiKeys = await fetchJson<SavedAIKey[]>('/settings/ai-keys').catch(() => null);
+}
+
 export async function loadSyncLogs() {
   state.syncLogs = await fetchJson<SyncLog[]>('/logs/sync');
 }
@@ -232,6 +242,7 @@ export async function loadTabData(tab: TabId, force = false): Promise<void> {
         await Promise.all([
           force || !state.settings ? loadSettings() : Promise.resolve(),
           isSignedInUser() ? loadLinkedAccounts() : Promise.resolve(),
+          loadAIKeys(),
           isAdmin() && (force || !state.teamUsers) ? loadUsers() : Promise.resolve(),
         ]);
         break;

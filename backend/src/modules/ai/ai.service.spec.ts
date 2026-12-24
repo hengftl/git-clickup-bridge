@@ -26,51 +26,87 @@ describe('AIService & HeuristicProvider', () => {
     recommendedAction: 'CREATE_TASK',
   };
 
-  const origEnv = { ...process.env };
+  const repo = { addedById: 'u1', githubWebhookId: '99' };
+  const geminiKey = {
+    provider: 'GEMINI',
+    credential: { apiKey: 'fake-gemini', model: 'gemini-2.5-flash' },
+    userKey: { id: 'k1', encryptedKey: 'enc1' },
+  };
+  const openaiKey = {
+    provider: 'OPENAI',
+    credential: { apiKey: 'fake-openai', model: 'gpt-4o-mini' },
+    userKey: { id: 'k2', encryptedKey: 'enc2' },
+  };
 
-  afterEach(() => {
-    process.env = { ...origEnv };
-  });
+  const setup = (resolved: any) => {
+    const gemini: any = { analyzeCommit: jest.fn().mockResolvedValue(mockOutput) };
+    const openai: any = { analyzeCommit: jest.fn().mockResolvedValue(mockOutput) };
+    const heuristic = new HeuristicProvider();
+    const heuristicSpy = jest.spyOn(heuristic, 'analyzeCommit');
+    const aiKeys: any = {
+      resolveForRepository: jest.fn().mockResolvedValue(resolved),
+      resolveForUser: jest.fn().mockResolvedValue(resolved),
+      serverKeys: jest.fn().mockReturnValue({ source: 'none', keys: [] }),
+      recordResult: jest.fn().mockResolvedValue(undefined),
+    };
+    return { gemini, openai, heuristicSpy, aiKeys, service: new AIService(gemini, openai, heuristic, aiKeys) };
+  };
 
   it('should fall back from Gemini -> OpenAI -> Heuristic without calling OpenAI twice', async () => {
-    process.env.GEMINI_API_KEY = 'fake-gemini';
-    process.env.OPENAI_API_KEY = 'fake-openai';
+    const { gemini, openai, heuristicSpy, aiKeys, service } = setup({
+      source: 'personal',
+      keys: [geminiKey, openaiKey],
+    });
+    const quota = new Error('Gemini quota exceeded');
+    const down = new Error('OpenAI 500');
+    gemini.analyzeCommit.mockRejectedValue(quota);
+    openai.analyzeCommit.mockRejectedValue(down);
 
-    const geminiProvider = {
-      getModel: () => 'gemini-2.5-flash',
-      analyzeCommit: jest.fn().mockRejectedValue(new Error('Gemini quota exceeded')),
-    };
-    const openAIProvider = {
-      getModel: () => 'gpt-4o-mini',
-      analyzeCommit: jest.fn().mockRejectedValue(new Error('OpenAI 500')),
-    };
-    const heuristicProvider = new HeuristicProvider();
-    const heuristicSpy = jest.spyOn(heuristicProvider, 'analyzeCommit');
+    const result = await service.analyze(sampleInput, repo);
 
-    const service = new AIService(geminiProvider as any, openAIProvider as any, heuristicProvider);
-    const result = await service.analyze(sampleInput);
-
-    expect(geminiProvider.analyzeCommit).toHaveBeenCalledTimes(1);
-    expect(openAIProvider.analyzeCommit).toHaveBeenCalledTimes(1);
+    expect(gemini.analyzeCommit).toHaveBeenCalledTimes(1);
+    expect(openai.analyzeCommit).toHaveBeenCalledTimes(1);
     expect(heuristicSpy).toHaveBeenCalledTimes(1);
+    expect(aiKeys.recordResult.mock.calls).toEqual([
+      [geminiKey.userKey, quota],
+      [openaiKey.userKey, down],
+    ]);
     expect(result.recommendedAction).toBe('CREATE_TASK');
     expect(result.category).toBe('Feature');
   });
 
-  it('should report google-gemini as active provider when GEMINI_API_KEY is configured', () => {
-    process.env.GEMINI_API_KEY = 'fake-gemini';
-    delete process.env.OPENAI_API_KEY;
+  it("should call the provider with the repository's key and record the success", async () => {
+    const { gemini, openai, heuristicSpy, aiKeys, service } = setup({ source: 'personal', keys: [geminiKey] });
 
-    const service = new AIService(
-      { getModel: () => 'gemini-2.5-flash', analyzeCommit: jest.fn().mockResolvedValue(mockOutput) } as any,
-      { getModel: () => 'gpt-4o-mini', analyzeCommit: jest.fn() } as any,
-      new HeuristicProvider(),
+    expect(await service.analyze(sampleInput, repo)).toBe(mockOutput);
+    expect(aiKeys.resolveForRepository).toHaveBeenCalledWith(repo);
+    expect(gemini.analyzeCommit).toHaveBeenCalledWith(sampleInput, geminiKey.credential);
+    expect(aiKeys.recordResult).toHaveBeenCalledWith(geminiKey.userKey);
+    expect(openai.analyzeCommit).not.toHaveBeenCalled();
+    expect(heuristicSpy).not.toHaveBeenCalled();
+  });
+
+  it('should use only the built-in engine when there is no key', async () => {
+    const { gemini, openai, heuristicSpy, service } = setup({ source: 'none', keys: [] });
+    await service.analyze(sampleInput, repo);
+    expect(gemini.analyzeCommit).not.toHaveBeenCalled();
+    expect(openai.analyzeCommit).not.toHaveBeenCalled();
+    expect(heuristicSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("should report the signed-in user's provider, or the server's for the API token", async () => {
+    const { service, aiKeys } = setup({ source: 'personal', keys: [geminiKey] });
+
+    expect(await service.getActiveProviderInfo({ kind: 'user', role: 'DEVELOPER', userId: 'u1' })).toEqual({
+      provider: 'google-gemini',
+      model: 'gemini-2.5-flash',
+      hasApiKey: true,
+      keySource: 'personal',
+    });
+    expect((await service.getActiveProviderInfo({ kind: 'api-token', role: 'ADMIN' })).provider).toBe(
+      'heuristic-fallback',
     );
-
-    const info = service.getActiveProviderInfo();
-    expect(info.provider).toBe('google-gemini');
-    expect(info.model).toBe('gemini-2.5-flash');
-    expect(info.hasApiKey).toBe(true);
+    expect(aiKeys.serverKeys).toHaveBeenCalledTimes(1);
   });
 
   it('should not misclassify commits with empty changedFiles as Documentation', async () => {

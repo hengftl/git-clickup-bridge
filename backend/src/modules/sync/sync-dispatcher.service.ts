@@ -137,8 +137,8 @@ export class SyncDispatcherService {
       }
     }
 
-    // 2. Perform AI Analysis
-    const aiOutput = await this.aiService.analyze({
+    // 2. Perform AI Analysis, with the key of whoever added the repository
+    const aiInput = {
       commitSha: commit.sha,
       commitMessage: commit.message,
       branchName: commit.branch,
@@ -149,7 +149,8 @@ export class SyncDispatcherService {
       rawDiff: commit.rawDiff || undefined,
       existingTasks,
       customInstructions: config?.customInstructions || undefined,
-    });
+    };
+    const aiOutput = await this.aiService.analyze(aiInput, repo);
 
     // 2b. Only trust a target task the AI picked from the real list; an invented ID would
     // make the sync fail (or comment on a task that has nothing to do with this commit).

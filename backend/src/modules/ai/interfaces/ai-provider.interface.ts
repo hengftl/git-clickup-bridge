@@ -28,6 +28,25 @@ export interface AIAnalysisOutput {
   targetExistingTaskId?: string;
 }
 
+/** The API key to call a provider with, and what to call it with. */
+export interface AIProviderCredential {
+  apiKey: string;
+  model: string;
+  /** OpenAI-compatible endpoint; unset means the provider's official API. */
+  baseURL?: string;
+}
+
+/** A provider answered with an HTTP error; the status tells a bad key from a used-up quota. */
+export class AIProviderError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = 'AIProviderError';
+  }
+}
+
 export interface IAIProvider {
-  analyzeCommit(input: AIAnalysisInput): Promise<AIAnalysisOutput>;
+  analyzeCommit(input: AIAnalysisInput, credential: AIProviderCredential): Promise<AIAnalysisOutput>;
 }

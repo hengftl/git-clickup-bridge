@@ -1,4 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { AIKeyProvider } from '@prisma/client';
+import { AuthPrincipal } from '../../common/security/roles';
+import { AIKeysService, RepositoryOwnership, ResolvedAIKeys } from './ai-keys.service';
 import { GeminiProvider } from './providers/gemini.provider';
 import { OpenAIProvider } from './providers/openai.provider';
 import { HeuristicProvider } from './providers/heuristic.provider';
@@ -8,8 +11,8 @@ export interface ActiveAIProviderInfo {
   provider: 'google-gemini' | 'openai-compatible' | 'heuristic-fallback';
   model: string;
   hasApiKey: boolean;
-  geminiConfigured: boolean;
-  openaiConfigured: boolean;
+  /** Whose key it is: the user's own, the server's, or none (built-in engine). */
+  keySource: ResolvedAIKeys['source'];
 }
 
 @Injectable()
@@ -20,65 +23,49 @@ export class AIService {
     private readonly geminiProvider: GeminiProvider,
     private readonly openAIProvider: OpenAIProvider,
     private readonly heuristicProvider: HeuristicProvider,
+    private readonly aiKeys: AIKeysService,
   ) {}
 
-  getActiveProviderInfo(): ActiveAIProviderInfo {
-    const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
-    const openaiConfigured = Boolean(process.env.OPENAI_API_KEY?.trim());
-
-    if (geminiConfigured) {
+  /** What analyzes commits in the repositories this person adds. */
+  async getActiveProviderInfo(auth?: AuthPrincipal): Promise<ActiveAIProviderInfo> {
+    const { source, keys } = auth?.userId
+      ? await this.aiKeys.resolveForUser(auth.userId)
+      : this.aiKeys.serverKeys();
+    const first = keys[0];
+    if (!first) {
       return {
-        provider: 'google-gemini',
-        model: this.geminiProvider.getModel(),
-        hasApiKey: true,
-        geminiConfigured,
-        openaiConfigured,
+        provider: 'heuristic-fallback',
+        model: 'deterministic-rules-v1',
+        hasApiKey: false,
+        keySource: source,
       };
     }
-
-    if (openaiConfigured) {
-      return {
-        provider: 'openai-compatible',
-        model: this.openAIProvider.getModel(),
-        hasApiKey: true,
-        geminiConfigured,
-        openaiConfigured,
-      };
-    }
-
     return {
-      provider: 'heuristic-fallback',
-      model: 'deterministic-rules-v1',
-      hasApiKey: false,
-      geminiConfigured,
-      openaiConfigured,
+      provider: first.provider === AIKeyProvider.GEMINI ? 'google-gemini' : 'openai-compatible',
+      model: first.credential.model,
+      hasApiKey: true,
+      keySource: source,
     };
   }
 
-  async analyze(input: AIAnalysisInput): Promise<AIAnalysisOutput> {
-    this.logger.log(`Starting AI analysis for commit ${input.commitSha.slice(0, 7)} [branch: ${input.branchName}]`);
+  async analyze(input: AIAnalysisInput, repo: RepositoryOwnership): Promise<AIAnalysisOutput> {
+    const { source, keys } = await this.aiKeys.resolveForRepository(repo);
+    this.logger.log(
+      `Starting AI analysis for commit ${input.commitSha.slice(0, 7)} [branch: ${input.branchName}, key: ${source}]`,
+    );
 
-    // Priority 1: Google Gemini API (if GEMINI_API_KEY is configured)
-    if (process.env.GEMINI_API_KEY?.trim()) {
+    for (const { provider, credential, userKey } of keys) {
+      const client = provider === AIKeyProvider.GEMINI ? this.geminiProvider : this.openAIProvider;
       try {
-        this.logger.log('Routing analysis to Google Gemini API...');
-        return await this.geminiProvider.analyzeCommit(input);
+        const output = await client.analyzeCommit(input, credential);
+        await this.aiKeys.recordResult(userKey);
+        return output;
       } catch (err: any) {
-        this.logger.error(`Gemini analysis failed: ${err.message}. Checking OpenAI or fallback.`);
+        this.logger.error(`${provider} analysis failed with the ${source} key: ${err.message}`);
+        await this.aiKeys.recordResult(userKey, err);
       }
     }
 
-    // Priority 2: OpenAI / OpenAI-compatible API
-    if (process.env.OPENAI_API_KEY?.trim()) {
-      try {
-        this.logger.log('Routing analysis to OpenAI provider...');
-        return await this.openAIProvider.analyzeCommit(input);
-      } catch (err: any) {
-        this.logger.error(`OpenAI analysis failed: ${err.message}. Falling back to heuristic engine.`);
-      }
-    }
-
-    // Priority 3: Built-in Deterministic Heuristic Fallback
     this.logger.log('Using built-in deterministic heuristic engine.');
     return this.heuristicProvider.analyzeCommit(input);
   }

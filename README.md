@@ -141,6 +141,11 @@ GCB includes a **built-in deterministic heuristic engine** that works completely
   ```
 - Compatible with any OpenAI-compatible provider (Azure OpenAI, Ollama, Groq, vLLM, DeepSeek).
 
+**Who pays for AI when several people use one server?** Each commit is analyzed with the key of the person who **added the repository**:
+- **Their own key:** anyone who signs in with GitHub can save a Gemini or OpenAI key under **Settings → My AI Keys**. It is stored encrypted and never shown again. If it fails, the free built-in engine is used, never the server's key.
+- **The server's keys** (`GEMINI_API_KEY` / `OPENAI_API_KEY`): used only for repositories added by an admin who hasn't saved a key of their own. Set `SHARE_SERVER_AI_KEYS=true` to use them for everyone.
+- **Neither:** the free built-in engine.
+
 ---
 
 ## 🔗 Configuring GitHub Webhooks

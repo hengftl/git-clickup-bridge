@@ -1,31 +1,38 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { AIAnalysisInput, AIAnalysisOutput, IAIProvider } from '../interfaces/ai-provider.interface';
+import {
+  AIAnalysisInput,
+  AIAnalysisOutput,
+  AIProviderCredential,
+  AIProviderError,
+  IAIProvider,
+} from '../interfaces/ai-provider.interface';
 import { redactSensitiveData } from '../../../common/security/redact.util';
+
+const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 @Injectable()
 export class GeminiProvider implements IAIProvider {
   private readonly logger = new Logger(GeminiProvider.name);
 
-  constructor() {
-    if (process.env.GEMINI_API_KEY) {
-      this.logger.log(`Initialized Gemini Provider with model: ${this.getModel()}`);
-    } else {
-      this.logger.warn('GEMINI_API_KEY not configured in environment. AI engine will check OpenAI or heuristic fallback.');
+  /** Whether Google definitely rejects this key. Listing models is free. */
+  async isKeyRejected(apiKey: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE}/models?pageSize=1`, {
+        headers: { 'x-goog-api-key': apiKey },
+        signal: AbortSignal.timeout(10_000),
+      });
+      // Google answers 400 (not 401) for an invalid key
+      return res.status === 401 || (res.status === 400 && /api[ _]key/i.test(await res.text()));
+    } catch (err: any) {
+      this.logger.warn(`Could not check a Gemini key: ${err.message}`);
+      return false;
     }
   }
 
-  getModel(): string {
-    return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-  }
-
-  async analyzeCommit(input: AIAnalysisInput): Promise<AIAnalysisOutput> {
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    const model = this.getModel();
-
-    if (!apiKey) {
-      throw new Error('GEMINI_API_KEY is not set');
-    }
-
+  async analyzeCommit(
+    input: AIAnalysisInput,
+    { apiKey, model }: AIProviderCredential,
+  ): Promise<AIAnalysisOutput> {
     const sanitizedDiff = input.rawDiff ? redactSensitiveData(input.rawDiff).slice(0, 8000) : '';
     const sanitizedMsg = redactSensitiveData(input.commitMessage);
 
@@ -78,7 +85,7 @@ Respond in strictly valid JSON with this exact schema:
 `;
 
     // Pass API key in header rather than URL query string to avoid leaking in proxy/access logs
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const endpoint = `${API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
 
     const requestBody = {
       system_instruction: {
@@ -108,8 +115,7 @@ Respond in strictly valid JSON with this exact schema:
 
     if (!res.ok) {
       const errText = await res.text();
-      this.logger.error(`Gemini API error [${res.status}]: ${errText}`);
-      throw new Error(`Gemini API error ${res.status}: ${errText}`);
+      throw new AIProviderError(`Gemini API error ${res.status}: ${errText}`, res.status);
     }
 
     const data: any = await res.json();

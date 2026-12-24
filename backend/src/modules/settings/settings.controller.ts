@@ -22,19 +22,14 @@ export class SettingsController {
       where: { provider: 'clickup' },
     });
 
-    const aiInfo = this.aiService.getActiveProviderInfo();
+    const aiInfo = await this.aiService.getActiveProviderInfo(req?.auth);
 
     return {
       ai: {
         provider: aiInfo.provider,
         model: aiInfo.model,
         hasApiKey: aiInfo.hasApiKey,
-        geminiConfigured: aiInfo.geminiConfigured,
-        openaiConfigured: aiInfo.openaiConfigured,
-        baseURL:
-          aiInfo.provider === 'google-gemini'
-            ? 'https://generativelanguage.googleapis.com/v1beta'
-            : process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+        keySource: aiInfo.keySource,
       },
       clickup: {
         isConfigured: hasClickUpEnv || Boolean(clickupIntegration?.isActive),

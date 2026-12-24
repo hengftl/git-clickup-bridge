@@ -1,11 +1,101 @@
 import { fetchJson, getStoredApiToken, linkAccountUrl, setStoredApiToken } from '../api';
-import { isAdmin, isSignedInUser, loadLinkedAccounts, loadUsers, state } from '../state';
+import {
+  canReview,
+  isAdmin,
+  isSignedInUser,
+  loadAIKeys,
+  loadLinkedAccounts,
+  loadSettings,
+  loadUsers,
+  state,
+} from '../state';
+import type { AIKeyProvider } from '../types';
 import { escapeHtml, exactTime, sanitizeExternalUrl } from '../ui/format';
 import { icons } from '../ui/icons';
 import { confirmDialog } from '../ui/modal';
 import { renderSkeleton } from '../ui/shell';
 import { showToast } from '../ui/toast';
 import type { ViewContext } from './dashboard';
+
+const AI_KEY_PROVIDERS: Array<{ id: AIKeyProvider; name: string; hint: string; url: string }> = [
+  {
+    id: 'GEMINI',
+    name: 'Google Gemini',
+    hint: 'Has a free tier',
+    url: 'https://aistudio.google.com/app/apikey',
+  },
+  {
+    id: 'OPENAI',
+    name: 'OpenAI',
+    hint: 'Paid; used if there is no Gemini key or it fails',
+    url: 'https://platform.openai.com/api-keys',
+  },
+];
+
+function renderAIKeysSection(): string {
+  const keys = state.aiKeys;
+  return `
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${icons.sparkles} My AI Keys</h2>
+          <p class="card-sub">Optional. Your key analyzes commits in the repositories <strong>you added</strong>, including commits by teammates.</p>
+        </div>
+      </div>
+
+      ${
+        keys === null
+          ? '<p class="item-meta">Your AI keys could not be loaded. Refresh to try again.</p>'
+          : `<div class="stack-sm">${AI_KEY_PROVIDERS.map((p) => {
+              const saved = keys.find((k) => k.provider === p.id);
+              const status = !saved
+                ? `${p.hint} · <a href="${p.url}" target="_blank" rel="noopener noreferrer">Get a key</a>`
+                : saved.lastError
+                  ? `<span class="tone-danger">${escapeHtml(saved.lastError)}</span>`
+                  : saved.lastUsedAt
+                    ? `Last used ${escapeHtml(exactTime(saved.lastUsedAt))}`
+                    : 'Not used yet';
+              return `
+                <div class="kv-row">
+                  <div style="min-width:0">
+                    <div class="row" style="gap:6px">
+                      <strong style="font-size:13px">${p.name}</strong>
+                      ${saved ? `<span class="badge mono">•••• ${escapeHtml(saved.lastFour)}</span>` : ''}
+                    </div>
+                    <div class="item-meta">${status}</div>
+                  </div>
+                  ${
+                    saved
+                      ? `<button type="button" data-remove-ai-key="${p.id}" data-name="${p.name}" class="btn btn-danger-soft btn-sm">Remove</button>`
+                      : ''
+                  }
+                  ${
+                    canReview()
+                      ? `<form data-ai-key-form="${p.id}" data-name="${p.name}" class="row" style="flex:1 0 100%;flex-wrap:nowrap">
+                          <input
+                            type="password"
+                            class="input mono"
+                            required
+                            aria-label="${p.name} API key"
+                            placeholder="${saved ? 'Paste a new key to replace it' : 'Paste your API key'}"
+                            autocomplete="off"
+                            spellcheck="false"
+                          />
+                          <button type="submit" class="btn btn-primary btn-sm">${saved ? 'Replace' : 'Save'}</button>
+                        </form>`
+                      : ''
+                  }
+                </div>
+              `;
+            }).join('')}</div>`
+      }
+
+      <p class="field-hint" style="margin:12px 0 0;line-height:1.5">
+        Keys are stored encrypted and never shown again. If your key fails, the free built-in engine is used instead.
+      </p>
+    </section>
+  `;
+}
 
 function renderLinkedAccountsSection(): string {
   return `
@@ -138,12 +228,13 @@ export function renderSettingsView(host: HTMLElement, ctx: ViewContext) {
   }
 
   const aiProvider = state.settings?.ai?.provider || 'heuristic-fallback';
+  const keySource = state.settings?.ai?.keySource || 'none';
   const providerHint =
-    aiProvider === 'google-gemini'
-      ? 'Google Gemini API (GEMINI_API_KEY)'
-      : aiProvider === 'openai-compatible'
-        ? 'OpenAI-compatible endpoint (OPENAI_API_KEY)'
-        : 'Built-in offline heuristic engine (no API key set)';
+    keySource === 'personal'
+      ? 'Your own API key, for the repositories you add'
+      : keySource === 'server'
+        ? `The server's API key${isSignedInUser() ? ', for the repositories you add' : ''}`
+        : `Free built-in engine${isSignedInUser() ? ', for the repositories you add' : ' (no API key set)'}`;
 
   host.innerHTML = `
     <div class="stack" style="max-width:780px">
@@ -152,7 +243,7 @@ export function renderSettingsView(host: HTMLElement, ctx: ViewContext) {
         <div class="card-header">
           <div>
             <h2 class="card-title">${icons.sparkles} AI & Platform Status</h2>
-            <p class="card-sub">Runtime configuration detected from server environment.</p>
+            <p class="card-sub">What analyzes your commits, and how this server is set up.</p>
           </div>
           ${state.settings?.system?.appVersion ? `<span class="badge mono">v${escapeHtml(state.settings.system.appVersion)}</span>` : ''}
         </div>
@@ -204,6 +295,7 @@ export function renderSettingsView(host: HTMLElement, ctx: ViewContext) {
         </div>
       </section>
 
+      ${isSignedInUser() ? renderAIKeysSection() : ''}
       ${isSignedInUser() ? renderLinkedAccountsSection() : ''}
       ${isAdmin() ? renderTeamSection() : ''}
 
@@ -237,6 +329,52 @@ export function renderSettingsView(host: HTMLElement, ctx: ViewContext) {
     setStoredApiToken(input?.value.trim() || '');
     await ctx.reinit();
     showToast('API token updated.', 'success');
+  });
+
+  // Save or replace my AI key
+  host.querySelectorAll<HTMLFormElement>('[data-ai-key-form]').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = form.querySelector('input');
+      const button = form.querySelector('button');
+      const apiKey = input?.value.trim();
+      if (!apiKey || !button) return;
+      button.disabled = true;
+      try {
+        await fetchJson(`/settings/ai-keys/${form.dataset.aiKeyForm}`, {
+          method: 'PUT',
+          body: JSON.stringify({ apiKey }),
+        });
+        showToast(`${form.dataset.name} key saved.`, 'success');
+        await Promise.all([loadAIKeys(), loadSettings()]);
+        ctx.rerender();
+      } catch (err: any) {
+        showToast(err.message, 'error');
+        button.disabled = false;
+      }
+    });
+  });
+
+  // Remove my AI key
+  host.querySelectorAll<HTMLElement>('[data-remove-ai-key]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const name = btn.dataset.name || '';
+      const ok = await confirmDialog({
+        title: `Remove your ${name} key?`,
+        message: 'GCB will stop using it for the repositories you added. You can add a key again at any time.',
+        confirmLabel: 'Remove Key',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await fetchJson(`/settings/ai-keys/${btn.dataset.removeAiKey}`, { method: 'DELETE' });
+        showToast(`${name} key removed.`, 'info');
+        await Promise.all([loadAIKeys(), loadSettings()]);
+        ctx.rerender();
+      } catch (err: any) {
+        showToast(err.message, 'error');
+      }
+    });
   });
 
   // Revoke GitHub repo access

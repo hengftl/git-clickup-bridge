@@ -1,48 +1,41 @@
 import { Injectable, Logger } from '@nestjs/common';
 import OpenAI from 'openai';
-import { AIAnalysisInput, AIAnalysisOutput, IAIProvider } from '../interfaces/ai-provider.interface';
+import {
+  AIAnalysisInput,
+  AIAnalysisOutput,
+  AIProviderCredential,
+  IAIProvider,
+} from '../interfaces/ai-provider.interface';
 import { redactSensitiveData } from '../../../common/security/redact.util';
+
+const OFFICIAL_BASE_URL = 'https://api.openai.com/v1';
 
 @Injectable()
 export class OpenAIProvider implements IAIProvider {
   private readonly logger = new Logger(OpenAIProvider.name);
-  private openai: OpenAI | null = null;
-  private model: string = 'gpt-4o-mini';
 
-  constructor() {
-    this.initClient();
-  }
-
-  private initClient() {
-    const apiKey = process.env.OPENAI_API_KEY?.trim();
-    const baseURL = process.env.OPENAI_BASE_URL || undefined;
-    this.model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-
-    if (apiKey) {
-      this.openai = new OpenAI({
-        apiKey,
-        baseURL,
-        timeout: 30_000,
+  /** Whether OpenAI definitely rejects this key. Listing models is free. */
+  async isKeyRejected(apiKey: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${OFFICIAL_BASE_URL}/models`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(10_000),
       });
-      this.logger.log(`Initialized OpenAI Provider with model: ${this.model}`);
-    } else {
-      this.logger.warn('OPENAI_API_KEY not configured.');
+      // 403 is a valid key without permission to list models
+      return res.status === 401;
+    } catch (err: any) {
+      this.logger.warn(`Could not check an OpenAI key: ${err.message}`);
+      return false;
     }
   }
 
-  getModel(): string {
-    return process.env.OPENAI_MODEL || this.model;
-  }
-
-  async analyzeCommit(input: AIAnalysisInput): Promise<AIAnalysisOutput> {
-    const apiKey = process.env.OPENAI_API_KEY?.trim();
-    if (!apiKey) {
-      throw new Error('OPENAI_API_KEY is not set');
-    }
-
-    if (!this.openai) {
-      this.initClient();
-    }
+  async analyzeCommit(
+    input: AIAnalysisInput,
+    { apiKey, model, baseURL }: AIProviderCredential,
+  ): Promise<AIAnalysisOutput> {
+    // Always pass the URL: left out, the SDK reads OPENAI_BASE_URL itself, which would send a
+    // user's key to the server's endpoint
+    const openai = new OpenAI({ apiKey, baseURL: baseURL || OFFICIAL_BASE_URL, timeout: 30_000 });
 
     const sanitizedDiff = input.rawDiff ? redactSensitiveData(input.rawDiff).slice(0, 8000) : '';
     const sanitizedMsg = redactSensitiveData(input.commitMessage);
@@ -97,8 +90,8 @@ Respond in strictly valid JSON with this exact structure:
 }
 `;
 
-    const response = await this.openai!.chat.completions.create({
-      model: this.getModel(),
+    const response = await openai.chat.completions.create({
+      model,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },

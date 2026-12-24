@@ -33,6 +33,11 @@ enum OperatingMode {
   REVIEW
 }
 
+enum AIKeyProvider {
+  GEMINI
+  OPENAI
+}
+
 model User {
   id                String          @id @default(uuid())
   githubId          String?         @unique // Primary GitHub account (the one first used to sign in)
@@ -48,6 +53,24 @@ model User {
   auditLogs         AuditLog[]
   githubAccounts    GitHubAccount[]
   addedRepositories Repository[]    @relation("RepositoryAddedBy")
+  aiKeys            UserAIKey[]
+}
+
+/// A user's own AI API key. It pays for analyzing commits in the repositories that user added.
+model UserAIKey {
+  id           String        @id @default(uuid())
+  userId       String
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider     AIKeyProvider
+  encryptedKey String // Encrypted API key; never returned by the API
+  lastFour     String // Last 4 characters, so the user can recognize the key
+  lastUsedAt   DateTime? // Last analysis that succeeded with this key
+  lastError    String? // Why the last analysis with this key failed; null once it works again
+  lastErrorAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@unique([userId, provider])
 }
 
 /// A GitHub account linked to a GCB user. One user can link several (e.g. work and personal);
